@@ -1,0 +1,332 @@
+---
+title: "05. Human Carcinoma Cohorts: Discovery & Replication RCC, Breast & 35-Patient CRC"
+subtitle: "Crossed ablation, locked 690k-cell external ccRCC replication, 3x3 radius & 75-um boundary guards, matched RidgeCV & LODO R2, and 35-donor CRC accounting"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+source("report_setup.R")
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr)
+  library(dplyr)
+  library(tidyr)
+  library(forcats)
+  library(ggplot2)
+  library(patchwork)
+  library(scales)
+  library(kableExtra)
+  library(jsonlite)
+})
+
+DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
+ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+FIG_DIR <- file.path(DEPOSIT_ROOT, "figures")
+
+NAVY   <- "#1B4F72"
+ORANGE <- "#E67E22"
+LBLUE  <- "#85C1E9"
+GRAY   <- "#7F8C8D"
+TEAL   <- "#009E73"
+RED    <- "#B22222"
+PURPLE <- "#66577A"
+
+theme_report <- function(base_size = 12) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 1),
+      axis.text        = element_text(size = base_size - 2, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      plot.tag         = element_text(face = "bold", size = base_size + 1)
+    )
+}
+theme_set(theme_report())
+
+tagged <- function(p) {
+  p + plot_annotation(tag_levels = "A", tag_suffix = ".") &
+    theme(plot.tag = element_text(face = "bold", size = 13))
+}
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python py-setup, include=FALSE}
+import json
+import os
+from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+ANA_DIR = Path(r.ANA_DIR)
+import numpy as np
+import pandas as pd
+```
+
+**Navigation:** [00. Index](00_index.html) | [01. Data Loading & QC](01_data_loading_and_qc.html) | [02. Ring Identifiability & Buffered DML](02_ring_identifiability_and_buffered_dml.html) | [03. Simulation & CCC Benchmarks](03_simulation_and_ccc_benchmarks.html) | [04. Spatial CRISPR Calibration](04_spatial_crispr_calibration.html) | **05. Human Carcinoma Cohorts**
+
+---
+
+# Executive Summary
+
+Across four human carcinoma datasets (`133,735` ring-eligible epithelial receivers across two independent 10x Xenium FFPE human RCC specimens, Bruker CosMx breast carcinoma, and `35` Schürch CODEX colorectal cancer patients):
+
+1. **Discovery & Locked External Replication in Human RCC (`453,618` + `630,355` QC cells):** On the independent `690,322`-cell Xenium FFPE ccRCC specimen (`35,187` ring-eligible neoplastic ccRCC receivers; `206` spatial blocks), joint conditional $\text{CD8}^+$ T-cell state positively tracks epithelial `HLA-DR` protein across all five displaced references (`+0.2213` to `+0.2410 SD`, $P \le 1.03 \times 10^{-8}$), *CXCL9* mRNA (`+0.1691` to `+0.1872 SD`), and *CXCL10* mRNA (`+0.1727` to `+0.1895 SD`), with null `CD8A` protein bleed (`-0.0046 SD`, $P = 0.870$; single-exposure `-0.0002 SD`, $P = 0.993$). Positive `HLA-DR` slopes (`+0.1160` to `+0.1886`) and null `CD8A` bleed (`P >= 0.275`) hold across all `9` cells of the `(10, 15, 20 um) x (50, 75, 100 um)` radius grid under both all-eligible and complete outer-ring interior (`>= r_out`) guards.
+
+2. **Full `75-um` Outer-Ring Boundary Guards & RNA-Only / Marker-Dropout Sensitivities:** Enforcing a full `75-um` interior guard preserves primary conclusions across RCC #1 (`+0.0884`, $P = 2.4 \times 10^{-7}$), ccRCC #2 (`+0.1028`, $P = 0.0182$), CosMx breast (`+0.2162` tissue guard; `+0.2225` per-FOV `75-um` guard), and CRC (`+0.3409` `PD-L1`, $P = 0.0010$; `+0.2260` `IDO-1`, $P = 0.0061$; `-0.0072` `HLA-DR`, $P = 0.900$). Dropping `PD-1`/`LAG-3` from the CRC effector score preserves positive `PD-L1` (`+0.1947`, $P = 0.0299$) and `IDO-1` (`+0.1547`, $P = 0.0353$) slopes.
+
+3. **35-Donor CRC Accounting, HKSJ Meta-Analysis & Leave-One-Donor-Out (LODO) Prediction:** All `12` individually non-evaluable CRC donors (`8 CLR`, `4 DII`; `76`–`690` eligible receivers, total `3,567`) lacked sufficient post-purge spatial blocks within single-donor `0.6 mm` TMA cores and are retained in the `35`-donor pooled donor-clustered decomposition (`N = 22,824`). Among the `23` evaluable individual donor fits, `21/23` (`91.3%`) have positive `IDO-1` slopes (HKSJ random-effects mean `+0.1765`, $t_{22}$ $95\%$ CI `[+0.1010, +0.2521]`, $P_{\mathrm{HKSJ}} = 7.65 \times 10^{-5}$; common-pooled-SD HKSJ `+0.3659`, $P = 4.11 \times 10^{-4}$). Across `35` whole-donor LODO folds, adding $\text{CD8}^+$ state to full ring composition increases out-of-donor $R^2$ by `+5.46%` (`RidgeCV`) / `+9.18%` (`HGBT`) on `PD-L1` and `+5.62%` / `+5.82%` on `IDO-1`.
+
+---
+
+# Discovery Xenium Human RCC #1 (`Fig. 2`, `Supp. Table S2`)
+
+```{r rcc-ablation-and-joint, fig.height=7.8, fig.width=10.5}
+rcc_ab  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_crossed_ablation.csv"), show_col_types = FALSE)
+rcc_jd  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_joint_decomposition.csv"), show_col_types = FALSE)
+rcc_reg <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_250um_regions.csv"), show_col_types = FALSE)
+rcc_met <- jsonlite::read_json(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_region_prioritization.json"))
+
+rcc_p_df <- rcc_ab |>
+  filter(outcome %in% c("HLA-DR_prot", "NC_BLEED_CD8A_prot")) |>
+  mutate(
+    ci_low  = dml_1sd_effect - 1.96 * dml_se,
+    ci_high = dml_1sd_effect + 1.96 * dml_se,
+    arm_label = case_when(
+      grepl("^A1_", ablation_arm) ~ "A1: Conflated disk",
+      grepl("^A2_", ablation_arm) ~ "A2: Abundance (endo)",
+      grepl("^A3_", ablation_arm) ~ "A3: Disk state",
+      grepl("^A4_", ablation_arm) ~ "A4: Ring state (primary)",
+      grepl("^A5_", ablation_arm) ~ "A5: Ring state (ridge)",
+      grepl("^A6_", ablation_arm) ~ "A6: Ring + 20 RNA PCs",
+      grepl("^A7_", ablation_arm) ~ "A7: Zero-contact subset",
+      TRUE ~ ablation_arm
+    ),
+    arm_label = factor(arm_label, levels = rev(c(
+      "A1: Conflated disk", "A2: Abundance (endo)", "A3: Disk state",
+      "A4: Ring state (primary)", "A5: Ring state (ridge)",
+      "A6: Ring + 20 RNA PCs", "A7: Zero-contact subset"
+    )))
+  )
+
+p_r1 <- ggplot(rcc_p_df, aes(x = dml_1sd_effect, y = arm_label, color = outcome)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = ci_low, xmax = ci_high), height = 0.24, position = position_dodge(width = 0.45)) +
+  geom_point(size = 2.5, position = position_dodge(width = 0.45)) +
+  scale_color_manual(values = c("HLA-DR_prot" = NAVY, "NC_BLEED_CD8A_prot" = RED),
+                     labels = c("Tumor HLA-DR protein", "CD8A bleed control")) +
+  labs(title = "Xenium RCC #1 7-arm crossed ablation", x = "Buffered 1-SD DML slope", y = NULL, color = NULL)
+
+rcc_5ref_df <- rcc_jd |>
+  filter(cohort == "Xenium_RCC_CD8_senders", outcome %in% c("HLA-DR_prot", "NC_BLEED_CD8A_prot")) |>
+  pivot_longer(cols = c(beta_state_1sd, beta_abundance_1sd), names_to = "Channel", values_to = "Slope") |>
+  mutate(SE = if_else(Channel == "beta_state_1sd", se_state_1sd, se_abundance_1sd),
+         Channel = recode(Channel, beta_state_1sd = "Ring CD8 state", beta_abundance_1sd = "CD8 abundance"),
+         Label = paste0(displaced_reference, " | ", outcome))
+
+p_r2 <- ggplot(rcc_5ref_df, aes(x = Slope, y = fct_rev(Label), color = Channel)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = Slope - 1.96 * SE, xmax = Slope + 1.96 * SE), height = 0.24, position = position_dodge(width = 0.45)) +
+  geom_point(size = 2.4, position = position_dodge(width = 0.45)) +
+  scale_color_manual(values = c("Ring CD8 state" = NAVY, "CD8 abundance" = ORANGE)) +
+  labs(title = "RCC #1 5-reference joint decomposition", x = "Joint 1-SD slope (95% CI)", y = NULL, color = NULL)
+
+p_r3 <- ggplot(rcc_reg |> filter(pi_cd8 <= 0.6), aes(x = pi_cd8, y = hladr_prot, color = state_cd8)) +
+  geom_point(alpha = 0.72, size = 1.7) +
+  scale_color_gradient2(low = LBLUE, mid = "grey85", high = ORANGE, midpoint = 0, name = "CD8 state") +
+  labs(title = sprintf("741 regions (10,719 matched pairs: %.1f%% state conc., %.1f%% rank flip)",
+                       100 * rcc_met$frac_higher_state_higher_hladr_prot,
+                       100 * rcc_met$frac_strict_abundance_ranking_reversed_by_state),
+       x = expression("Mean ring " * CD8^"+" * " fraction"), y = "Mean tumor HLA-DR (log)")
+
+tagged((p_r1 + p_r2) / p_r3)
+```
+
+---
+
+# Locked External Replication: 2nd 10x Xenium FFPE Human ccRCC Specimen (`690,322` Cells, `ED Fig. 3C–D`, `Supp. Table S8`)
+
+```{r ccrcc-690k-replication, fig.height=5.2, fig.width=10.5}
+rep_jd   <- read_csv(file.path(ANA_DIR, "p7_ccrcc_690k_replication/ccrcc_690k_joint_decomposition.csv"), show_col_types = FALSE)
+rep_sens <- read_csv(file.path(ANA_DIR, "p7_ccrcc_690k_replication/ccrcc_690k_primary_and_sensitivities.csv"), show_col_types = FALSE)
+rep_grid <- read_csv(file.path(ANA_DIR, "p7_ccrcc_690k_replication/ccrcc_690k_radius_grid_3x3.csv"), show_col_types = FALSE)
+
+show_tbl(
+  rep_jd |>
+    filter(estimator == "SpatialCausal_Buffered_DML", outcome %in% c("HLA-DR_prot", "PD-L1_prot", "CXCL9_rna", "CXCL10_rna", "NC_BLEED_CD8A_prot")) |>
+    select(displaced_reference, outcome, n_eligible, n_clusters, beta_state_1sd, se_state_1sd, pval_state, beta_abundance_1sd, se_abundance_1sd, pval_abundance),
+  "Locked 2nd Xenium ccRCC specimen (690,322 cells; 35,187 eligible neoplastic receivers): 5-reference joint decomposition."
+)
+
+show_tbl(
+  rep_sens |>
+    filter(outcome %in% c("HLA-DR_prot", "PD-L1_prot", "CXCL9_rna", "CXCL10_rna", "NC_BLEED_CD8A_prot", "NC_BLEED_CD3E_prot")) |>
+    select(specification, outcome, n_receivers, slope_1sd, se, ci_low, ci_high, pval),
+  "Locked 2nd Xenium ccRCC primary, Matched RidgeCV/OLS, RNA-only state, 75-um full-ring boundary guard, and generic PanCK tubule dilution."
+)
+
+p_rep_s <- ggplot(
+  rep_sens |> filter(specification %in% c("S1_Locked_Primary_AllEligible", "S2_Matched_RidgeCV_SameTarget", "S4_RNA_Only_SenderState", "S7_Boundary_Guard_75um_FullRing"),
+                     outcome %in% c("HLA-DR_prot", "PD-L1_prot", "CXCL9_rna", "CXCL10_rna", "NC_BLEED_CD8A_prot")),
+  aes(x = slope_1sd, y = fct_rev(outcome), color = specification)
+) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = ci_low, xmax = ci_high), height = 0.25, position = position_dodge(width = 0.55)) +
+  geom_point(size = 2.4, position = position_dodge(width = 0.55)) +
+  scale_color_manual(values = c("S1_Locked_Primary_AllEligible" = NAVY, "S2_Matched_RidgeCV_SameTarget" = TEAL,
+                                "S4_RNA_Only_SenderState" = PURPLE, "S7_Boundary_Guard_75um_FullRing" = ORANGE)) +
+  labs(title = "ccRCC #2 sensitivities (n = 35,187 / 33,070)", x = "1-SD slope (95% CI)", y = NULL, color = NULL)
+
+p_rep_g <- ggplot(
+  rep_grid |> filter(outcome %in% c("HLA-DR_prot", "NC_BLEED_CD8A_prot"), boundary_guard == "complete_outer_ring_interior") |>
+    mutate(cell_lbl = sprintf("(%d, %d] um", as.integer(r_inner_um), as.integer(r_outer_um))),
+  aes(x = slope_1sd, y = fct_rev(cell_lbl), color = outcome)
+) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = ci_low, xmax = ci_high), height = 0.24, position = position_dodge(width = 0.45)) +
+  geom_point(size = 2.4, position = position_dodge(width = 0.45)) +
+  scale_color_manual(values = c("HLA-DR_prot" = NAVY, "NC_BLEED_CD8A_prot" = RED)) +
+  labs(title = "3x3 radius grid (complete outer-ring interior)", x = "1-SD slope (95% CI)", y = NULL, color = NULL)
+
+tagged(p_rep_s + p_rep_g)
+```
+
+---
+
+# CosMx Breast, 35-Patient CRC, 75-um Boundary Guards & Matched Baseline / LODO Benchmark (`Fig. 6`, `ED Fig. 2`)
+
+```{r breast-crc-and-diagnostics, fig.height=8.2, fig.width=10.5}
+cos_jd   <- read_csv(file.path(ANA_DIR, "p1_human_tumors/cosmx_breast_joint_replication.csv"), show_col_types = FALSE)
+bnd_sens <- read_csv(file.path(ANA_DIR, "p1_human_tumors/boundary_75um_and_state_score_sensitivity.csv"), show_col_types = FALSE)
+hum_bch  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/human_matched_baseline_and_prediction_benchmark.csv"), show_col_types = FALSE)
+crc_jd   <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_35patient_joint_decomposition.csv"), show_col_types = FALSE)
+crc_for  <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_per_patient_forest.csv"), show_col_types = FALSE)
+crc_35d  <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_35donor_evaluability_and_scale_audit.csv"), show_col_types = FALSE)
+crc_cor  <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_140core_prioritization.csv"), show_col_types = FALSE)
+crc_met  <- jsonlite::read_json(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_meta_and_prioritization.json"))
+
+show_tbl(bnd_sens |> select(cohort, specification, outcome, n_receivers, retained_vs_primary_pct, slope_1sd, se, pval),
+         "Full 75-um outer-ring boundary guard and RNA-only / marker-dropout state sensitivities across RCC #1, CosMx Breast, and CRC.")
+
+show_tbl(hum_bch,
+         "Matched OLS vs. Matched RidgeCV vs. SpatialCausal DML and held-out spatial/LODO predictive R^2 benchmark.")
+
+show_tbl(crc_35d |> filter(!individual_fit_evaluable) |>
+           select(patient_id, immune_group, n_tma_cores_total, n_qc_cells_total, n_pure_tumor_cells, n_cd8_t_cells, n_ring_eligible_receivers, exclusion_or_status_reason),
+         "Characterization of the 12 CRC donors without an individual 4-core within-donor fit (all 12 are included in the 35-donor pooled model).")
+
+cos_p <- cos_jd |>
+  filter(outcome %in% c("HLA-DR_prot", "HLA-DRA_rna")) |>
+  pivot_longer(c(beta_state_1sd, beta_abundance_1sd), names_to = "Channel", values_to = "Slope") |>
+  mutate(SE = if_else(Channel == "beta_state_1sd", se_state_1sd, se_abundance_1sd),
+         Channel = recode(Channel, beta_state_1sd = "T-cell state", beta_abundance_1sd = "T-cell abundance"),
+         Label = paste0(displaced_reference, " | ", outcome))
+
+p_cos <- ggplot(cos_p, aes(x = Slope, y = fct_rev(Label), color = Channel)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = Slope - 1.96 * SE, xmax = Slope + 1.96 * SE), height = 0.24, position = position_dodge(width = 0.45)) +
+  geom_point(size = 2.4, position = position_dodge(width = 0.45)) +
+  scale_color_manual(values = c("T-cell state" = NAVY, "T-cell abundance" = ORANGE)) +
+  labs(title = "CosMx Breast 4-ref sensitivity (n = 17,006)", x = "Joint 1-SD slope", y = NULL, color = NULL)
+
+crc_sens <- crc_jd |>
+  filter(displaced_reference == "stroma_muscle", outcome %in% c("HLA-DR_prot", "PD-L1_prot", "IDO-1_prot", "Ki-67_prot", "NC_BLEED_CD8_prot")) |>
+  mutate(Spec = case_when(
+    state_definition == "continuous_effector_state" & contact_spec == "collider_free_contact_controlled" ~ "Primary (contact-ctrl)",
+    state_definition == "continuous_effector_state" & grepl("no_contact", contact_spec) ~ "Contact omitted",
+    TRUE ~ "Published phenotype calls"
+  ))
+
+p_crc_s <- ggplot(crc_sens, aes(x = beta_state_1sd, y = fct_rev(outcome), color = Spec)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = ci_state_low, xmax = ci_state_high), height = 0.24, position = position_dodge(width = 0.5)) +
+  geom_point(size = 2.4, position = position_dodge(width = 0.5)) +
+  scale_color_manual(values = c("Primary (contact-ctrl)" = NAVY, "Contact omitted" = TEAL, "Published phenotype calls" = PURPLE)) +
+  labs(title = "35-patient CRC sensitivity (N = 22,824)", x = "Donor-clustered CD8 state slope (95% CI)", y = NULL, color = NULL)
+
+crc_for_eval <- crc_for |>
+  filter(!is.na(`IDO-1_prot_state_beta`) & !is.na(`IDO-1_prot_state_se`)) |>
+  arrange(`IDO-1_prot_state_beta`) |>
+  mutate(pid = factor(patient_id, levels = patient_id),
+         lo = `IDO-1_prot_state_beta` - 1.96 * `IDO-1_prot_state_se`,
+         hi = `IDO-1_prot_state_beta` + 1.96 * `IDO-1_prot_state_se`)
+ido1_re <- crc_met[["IDO-1_prot_state"]]$re_mean
+
+p_for <- ggplot(crc_for_eval, aes(x = `IDO-1_prot_state_beta`, y = pid, color = immune_group)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_vline(xintercept = ido1_re, linetype = "solid", color = RED) +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.25) +
+  geom_point(size = 2.0) +
+  scale_color_manual(values = c("CLR" = TEAL, "DII" = NAVY)) +
+  labs(title = sprintf("23-patient CRC IDO-1 forest (RE = +%.3f, %d/23 > 0)",
+                       ido1_re, sum(crc_for_eval$`IDO-1_prot_state_beta` > 0)),
+       x = "Within-patient IDO-1 slope (SD)", y = "Patient ID", color = "Subtype")
+
+crc_120 <- crc_cor |> filter(n_cells >= 15)
+p_cor <- ggplot(crc_120, aes(x = mean_cd8_frac, y = mean_ifng_triad, color = mean_cd8_state)) +
+  geom_point(alpha = 0.85, size = 2.0) +
+  geom_smooth(method = "lm", se = FALSE, color = GRAY, linetype = "dashed", linewidth = 0.6) +
+  scale_color_gradient2(low = LBLUE, mid = "grey85", high = ORANGE, midpoint = 0, name = "CD8 state") +
+  labs(title = "120 CRC cores: abundance vs. state", x = expression("Core mean " * CD8^"+" * " fraction"), y = "Epithelial marker composite (SD)")
+
+tagged((p_cos + p_crc_s) / (p_for + p_cor))
+```
+
+---
+
+# Publication Figure Asset Check
+
+```{python verify-figs}
+fig_dir = Path(r.FIG_DIR)
+figure_stems = [
+    "fig1_conceptual_overview", "fig2_xenium_crossed_decomposition",
+    "fig3_simulation_and_ccc_benchmark", "fig4_perturbmulti_specificity_calibration",
+    "fig5_intercellular_perturbation_validation", "fig6_multidonor_human_tumors",
+    "ed_fig1_perturb_dbit_control_attrition", "ed_fig2_cosmx_and_crc_sensitivity",
+    "ed_fig3_ccrcc_replication_and_calibration",
+]
+expected_figures = [fig_dir / f"{stem}{suffix}" for stem in figure_stems for suffix in (".pdf", ".png")]
+missing_or_empty = [str(fp) for fp in expected_figures if not fp.is_file() or fp.stat().st_size == 0]
+if missing_or_empty:
+    raise FileNotFoundError("Missing/empty publication assets: " + "; ".join(missing_or_empty))
+fig_inv_df = pd.DataFrame([
+    {"file": fp.name, "size_kb": round(fp.stat().st_size / 1024, 1), "check": "exists and nonempty"}
+    for fp in expected_figures
+])
+```
+
+```{r final-summary}
+show_tbl(py$fig_inv_df, "All 18 named publication PDF and PNG figure assets verified present and non-empty.")
+```
+
+---
+
+**Previous:** [04. Spatial CRISPR Calibration](04_spatial_crispr_calibration.html) | **Index:** [00. Master Study Index](00_index.html)

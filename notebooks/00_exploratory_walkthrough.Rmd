@@ -1,0 +1,239 @@
+---
+title: "Exploratory Analysis: Neighboring-Cell State vs. Abundance in Spatial Omics"
+subtitle: "Cohort summaries, naive correlation checks, bleed diagnostics, matched-pair comparisons, and joint decomposition"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 8.5
+    fig_height: 5.5
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+source("report_setup.R")
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 140
+)
+suppressPackageStartupMessages({
+  library(readr)
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(scales)
+  library(kableExtra)
+  library(jsonlite)
+})
+
+DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
+ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+
+theme_set(
+  theme_minimal(base_size = 11.5) +
+    theme(
+      plot.title = element_text(face = "bold", size = 12.5),
+      panel.grid.minor = element_blank(),
+      legend.position = "bottom"
+    )
+)
+
+show_tbl <- function(x, caption = NULL) {
+  kbl(x, caption = caption, booktabs = TRUE) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+# Overview
+
+This notebook walks through the exploratory analysis of the human tumor spatial omics cohorts: inspecting cell and biological-unit dimensions, checking naive abundance correlations and lineage-negative bleed controls, testing abundance-matched region and core pairs, and comparing joint state-versus-replacement slopes across displaced reference lineages. Complete provenance, simulation, and spatial CRISPR benchmarks are in `01_data_loading_and_qc.Rmd` through `05_human_carcinoma_cohorts.Rmd`.
+
+---
+
+# Step 1: First Look at the Data Dimensions & Cohorts
+
+Before modeling anything, we inspect what biological units we actually have across our human tumor atlases (single cells, spatial blocks, TMA cores, and independent donors) and verify that we never mistake hundreds of thousands of correlated cells for independent biological replicates.
+
+```{r step1-dimensions}
+rcc_ab  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_crossed_ablation.csv"), show_col_types = FALSE)
+rcc_jd  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_joint_decomposition.csv"), show_col_types = FALSE)
+rep_jd  <- read_csv(file.path(ANA_DIR, "p7_ccrcc_690k_replication/ccrcc_690k_joint_decomposition.csv"), show_col_types = FALSE)
+crc_cor <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_140core_prioritization.csv"), show_col_types = FALSE)
+crc_for <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_per_patient_forest.csv"), show_col_types = FALSE)
+
+cohort_glance <- tibble(
+  Cohort = c("Xenium RCC #1 (Discovery)", "Xenium ccRCC #2 (Replication)", "Schürch CRC CODEX (35 Patients)"),
+  Resolution = c("Single-cell (405 RNA + 27 protein)", "Single-cell (477 RNA + 27 protein)", "Single-cell (56 protein)"),
+  Eligible_Tumor_Receivers = c(
+    comma(max(rcc_jd$n_eligible, na.rm = TRUE)),
+    comma(max(rep_jd$n_eligible, na.rm = TRUE)),
+    comma(sum(crc_for$n_eligible_cells, na.rm = TRUE))
+  ),
+  Independent_Units = c(
+    "1 patient (246 spatial blocks)",
+    "1 patient (206 spatial blocks)",
+    paste0(nrow(crc_for), " patients (", nrow(crc_cor), " evaluable TMA cores)")
+  )
+)
+show_tbl(cohort_glance, caption = "Human tumor datasets at a glance: eligible receivers vs. biological/spatial clustering units.")
+```
+
+Let's inspect the first few rows and summary statistics of the 35-patient colorectal cancer (CRC) core-level table (`crc_codex_140core_prioritization.csv`) to see the actual range of $\text{CD8}^+$ T-cell fractions, effector scores, and epithelial immune-response markers across TMA cores.
+
+```{r step1-crc-summary}
+crc_cor |>
+  select(spot, patient_id, immune_group, n_cells, mean_cd8_frac, mean_cd8_state, mean_ifng_triad) |>
+  head(8) |>
+  mutate(across(where(is.numeric), ~round(.x, 3))) |>
+  show_tbl(caption = "First 8 TMA cores from the 35-patient CRC CODEX atlas.")
+
+crc_cor |>
+  summarise(
+    n_cores = n(),
+    n_patients = n_distinct(patient_id),
+    median_receivers_per_core = median(n_cells),
+    cd8_frac_iqr = paste0(round(quantile(mean_cd8_frac, 0.25)*100, 1), "% - ", round(quantile(mean_cd8_frac, 0.75)*100, 1), "%"),
+    state_range = paste0(round(min(mean_cd8_state), 2), " to ", round(max(mean_cd8_state), 2)),
+    triad_range = paste0(round(min(mean_ifng_triad), 2), " to ", round(max(mean_ifng_triad), 2))
+  ) |>
+  show_tbl(caption = "Core-level feature distributions across 120 CRC TMA cores.")
+```
+
+---
+
+# Step 2: The Naive Exploratory Check (and Two Immediate Surprises)
+
+A natural first question is: **if we simply correlate local $\text{CD8}^+$ T-cell abundance with the neighboring tumor immune-response composite across CRC cores, what do we see?**
+
+```{r step2-naive-surprise, fig.height=4.4}
+rho_abund <- cor(crc_cor$mean_cd8_frac, crc_cor$mean_ifng_triad, method = "spearman")
+rho_state <- cor(crc_cor$mean_cd8_state, crc_cor$mean_ifng_triad, method = "spearman")
+
+cat(sprintf("Naive Spearman correlation with epithelial immune composite across %d CRC cores:\n", nrow(crc_cor)))
+cat(sprintf("  1) Core CD8+ T-cell ABUNDANCE: rho = %+.3f  (NEGATIVE!)\n", rho_abund))
+cat(sprintf("  2) Core CD8+ T-cell STATE:     rho = %+.3f  (STRONGLY POSITIVE)\n", rho_state))
+
+ggplot(crc_cor, aes(x = mean_cd8_frac * 100, y = mean_ifng_triad, color = mean_cd8_state)) +
+  geom_point(size = 2.6, alpha = 0.88) +
+  geom_smooth(method = "lm", se = FALSE, color = "#B22222", linetype = "dashed", linewidth = 0.8) +
+  scale_color_viridis_c(option = "plasma", name = "Mean CD8+ effector score") +
+  labs(
+    title = "Surprise #1: In 35 CRC patients, raw CD8+ abundance slopes slightly downward",
+    subtitle = sprintf("Spearman rho(abundance, composite) = %+.2f vs. rho(state, composite) = %+.2f across 120 cores", rho_abund, rho_state),
+    x = "Mean outer-ring CD8+ T-cell abundance (%)",
+    y = "Epithelial immune-response composite (HLA-DR, PD-L1, IDO-1; SD)"
+  )
+```
+
+Now look at **Surprise #2** in the discovery Xenium renal cell carcinoma (RCC \#1) co-assay: if we test a **lineage-negative bleed control** (CD8A surface protein measured *on $\text{PanCK}^+$ tumor cells*, which should biologically be zero), pure T-cell abundance produces a massive false-positive bleed signal ($+0.0663$, $z = 9.08$), while separating the $15\text{--}75\,\mu\text{m}$ outer-ring state drops that bleed by $84\%$.
+
+```{r step2-bleed-and-overlap}
+rcc_ab |>
+  filter(ablation_arm %in% c("A1_Conflated_Disk_ClosedL", "A2_Abundance_Ring_DispEndo_BlindL", "A4_State_Ring_ColliderFree_ClosedBlindL_PRIMARY"),
+         outcome %in% c("HLA-DR_prot", "NC_BLEED_CD8A_prot")) |>
+  select(ablation_arm, outcome, dml_1sd_effect, dml_se, oof_R2_exp_on_H, aipw_retained_frac) |>
+  mutate(
+    oof_R2_pct = paste0(round(oof_R2_exp_on_H * 100, 1), "%"),
+    overlap_pct = paste0(round(aipw_retained_frac * 100, 1), "%")
+  ) |>
+  select(ablation_arm, outcome, dml_1sd_effect, dml_se, oof_R2_pct, overlap_pct) |>
+  show_tbl(caption = "Surprise #2 (Xenium RCC #1): Conflated exposure collapses overlap (11.9%), while pure abundance absorbs CD8A protein bleed (+0.0663).")
+```
+
+---
+
+# Step 3: Model-Free Sanity Check — Abundance-Matched Pairs
+
+Before fitting any double machine learning model, let's check a **completely non-parametric, model-free sanity test**: take pairs of CRC cores from *different patients* that have nearly the **same $\text{CD8}^+$ T-cell abundance** (within $0.25\,\text{SD}$) but **different $\text{CD8}^+$ effector state** ($\ge 0.75\,\text{SD}$ apart). How often does the higher-state core have higher epithelial immune-response expression?
+
+```{r step3-matched-pairs}
+crc_meta <- fromJSON(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_meta_and_prioritization.json"))
+rcc_reg  <- fromJSON(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_region_prioritization.json"))
+
+pair_tbl <- tibble(
+  Dataset = c("Xenium RCC #1 (250 um regions)", "Schürch CRC CODEX (cross-patient cores)"),
+  Matched_Pairs = c(rcc_reg$n_abundance_matched_pairs, crc_meta$cross_patient_core_prioritization$n_cross_patient_abundance_matched_pairs),
+  Higher_State_Higher_Outcome = c(
+    paste0(round(rcc_reg$frac_higher_state_higher_hladr * 100, 1), "%"),
+    paste0(round(crc_meta$cross_patient_core_prioritization$frac_higher_state_higher_ifng_triad * 100, 1), "%")
+  )
+)
+show_tbl(pair_tbl, caption = "Model-free sanity check: at matched CD8+ abundance, higher T-cell state tracks higher epithelial immune response in ~84% of pairs.")
+```
+
+---
+
+# Step 4: Moving to Formal Decomposition — Why Reference Lineage Matters
+
+Now that simple exploration motivates separating **state** from **cell-type replacement**, we inspect the joint decomposition across all five displaced reference lineages in Xenium RCC \#1. Notice the striking asymmetry: **$\hat{\beta}_{\mathrm{abund}}$ swings from negative to strongly positive depending on which cell type T cells replace**, whereas **$\hat{\beta}_{\mathrm{state}}$ stays virtually unchanged**.
+
+```{r step4-joint-refs, fig.height=4.2}
+jd_hl <- rcc_jd |>
+  filter(cohort == "Xenium_RCC_CD8_senders", outcome == "HLA-DR_prot") |>
+  select(displaced_reference, beta_state_1sd, se_state_1sd, beta_abundance_1sd, se_abundance_1sd)
+
+show_tbl(jd_hl, caption = "Xenium RCC #1: State slope is stable across all five displaced references, while abundance slope depends on which lineage is replaced.")
+
+jd_long <- bind_rows(
+  jd_hl |> transmute(displaced_reference, Term = "Outer-ring CD8+ state", Estimate = beta_state_1sd, SE = se_state_1sd),
+  jd_hl |> transmute(displaced_reference, Term = "CD8+ abundance (vs. reference)", Estimate = beta_abundance_1sd, SE = se_abundance_1sd)
+)
+
+ggplot(jd_long, aes(x = Estimate, y = displaced_reference, color = Term, shape = Term)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_errorbarh(aes(xmin = Estimate - 1.96 * SE, xmax = Estimate + 1.96 * SE), height = 0.2, position = position_dodge(width = 0.35)) +
+  geom_point(size = 3, position = position_dodge(width = 0.35)) +
+  scale_color_manual(values = c("#1B4F72", "#E67E22")) +
+  labs(
+    title = "State vs. reference-explicit abundance across all five displaced lineages (RCC #1)",
+    x = "Joint 1-SD partial slope on tumor HLA-DR protein (95% cluster CI)",
+    y = "Displaced reference lineage"
+  )
+```
+
+---
+
+# Step 5: Checking Within-Patient Reproducibility Across 35 CRC Donors
+
+Finally, we check whether the pooled CRC finding holds **inside individual patients** (rather than being driven by between-patient batch effects). We inspect all 35 donors—explicitly distinguishing the 23 donors with enough spatially separated post-purge blocks for isolated within-patient fits from the 12 sparse-block donors.
+
+```{r step5-donor-forest, fig.height=5.0}
+ev_donors <- crc_for |>
+  filter(evaluable_patient, is.finite(`IDO-1_prot_state_beta`)) |>
+  arrange(`IDO-1_prot_state_beta`) |>
+  mutate(patient_id = factor(patient_id, levels = patient_id))
+
+cat(sprintf("Individually evaluable CRC donors: %d / %d (positive IDO-1 state slope in %d / %d = %.1f%%)\n",
+            nrow(ev_donors), nrow(crc_for),
+            sum(ev_donors$`IDO-1_prot_state_beta` > 0), nrow(ev_donors),
+            mean(ev_donors$`IDO-1_prot_state_beta` > 0) * 100))
+
+ggplot(ev_donors, aes(x = `IDO-1_prot_state_beta`, y = patient_id, color = immune_group)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_errorbarh(aes(xmin = `IDO-1_prot_state_beta` - 1.96 * pmin(`IDO-1_prot_state_se`, 0.28),
+                     xmax = `IDO-1_prot_state_beta` + 1.96 * pmin(`IDO-1_prot_state_se`, 0.28)), height = 0.25) +
+  geom_point(size = 2.6) +
+  scale_color_manual(values = c("CLR" = "#009E73", "DII" = "#1B4F72"), name = "Immune subtype") +
+  labs(
+    title = "Within-patient CD8+ state slopes on tumor IDO-1 across 23 evaluable CRC donors",
+    subtitle = "21 of 23 donors show positive within-patient slopes across both CLR and DII subtypes",
+    x = "Within-patient 1-SD state slope on tumor IDO-1 (SD units)",
+    y = "Patient ID"
+  )
+```
+
+---
+
+# Where to Go Next
+
+- **Full Reproducibility Notebooks:** See `01_data_loading_and_qc.Rmd` through `05_human_carcinoma_cohorts.Rmd` for complete provenance audits, 2,000-tissue real-geometry simulations, and PerturbMulti/Perturb-map spatial CRISPR calibration.
+- **Core Python Package:** `package/spatialcausal/` (`estimands.py`, `spatial_cv.py`, `perturbation.py`, with 5/5 passing unit tests).

@@ -1,0 +1,11 @@
+{
+  "auroc_disk_coexpr_z": 0.85,
+  "auroc_misty_paraview_gain": 0.6,
+  "auroc_abundance_dml_z": 0.55,
+  "auroc_spatialcausal_state_z": 0.55,
+  "bleed_decoy_false_calls_disk_z3": 3,
+  "bleed_decoy_false_calls_abundance_z3": 3,
+  "bleed_decoy_false_calls_spatialcausal_z3": 1,
+  "n_bleed_decoys": 4,
+  "n_true_signaling": 5
+}

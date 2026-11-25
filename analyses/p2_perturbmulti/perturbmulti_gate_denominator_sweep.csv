@@ -1,0 +1,7 @@
+Gate_Mode,AUROC_Floor,N_Distinct_Target_Genes,N_Strong_Total,N_Strong_Evaluated,Strong_Retention_Pct,Sign_Concordance_Pct,RMSE_Tau,RMSE_Zero,N_NTC_Guides_All,N_NTC_Guides_Eligible,N_NTC_Guides_Passed,N_Control_Contrasts_All,N_Control_Contrasts_Passed,N_Control_False_Calls,Control_Retention_Pct,NTC_False_Calls_All_Pct,NTC_False_Calls_Passed_Pct
+ungated,0.5,33,71,71,100.0,62.0,0.423,0.4288,50,15,15,210,210,62,100.0,29.5,29.5
+gated,0.55,5,71,22,31.0,68.2,0.297,0.3111,50,15,0,210,0,0,0.0,0.0,
+gated,0.58,5,71,22,31.0,68.2,0.297,0.3111,50,15,0,210,0,0,0.0,0.0,
+gated,0.6,4,71,12,16.9,91.7,0.3305,0.354,50,15,0,210,0,0,0.0,0.0,
+gated,0.62,2,71,10,14.1,100.0,0.3196,0.3486,50,15,0,210,0,0,0.0,0.0,
+gated,0.63,1,71,5,7.0,100.0,0.2907,0.3337,50,15,0,210,0,0,0.0,0.0,

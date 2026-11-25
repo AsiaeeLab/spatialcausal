@@ -1,0 +1,4 @@
+unit_type,unit_id,sections_included,n_pure_tgfbr2_spots,n_pure_kp_ctrl_spots,exp_perilesional_contrast_sd,n_obs_border_spots,obs_1sd_slope
+official_mouse,mouse_4,KP_1;KP_2,34,1400,0.9701,1622,0.5008
+official_mouse,mouse_5,KP_3,0,545,,563,0.3735
+official_mouse,mouse_7,KP_4,44,461,2.967,563,1.0304

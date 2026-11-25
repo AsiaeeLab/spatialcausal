@@ -1,0 +1,10 @@
+{
+  "n_250um_regions": 741,
+  "region_partial_spearman_state_hladr_given_abundance": 0.5356,
+  "region_spearman_abundance_hladr": 0.4543,
+  "n_abundance_matched_divergent_state_pairs": 10719,
+  "frac_higher_state_higher_hladr_prot": 0.8403,
+  "frac_higher_state_higher_both_prot_and_rna": 0.6916,
+  "frac_strict_abundance_ranking_reversed_by_state": 0.4093,
+  "elapsed_sec": 277.4
+}

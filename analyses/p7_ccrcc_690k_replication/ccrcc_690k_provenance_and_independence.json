@@ -1,0 +1,87 @@
+{
+  "discovery_specimen": {
+    "dataset_slug": "xenium-protein-ffpe-human-renal-carcinoma",
+    "tissue_supplier": "Discovery Life Sciences",
+    "run_name": "Human FFPE Kidney",
+    "run_start_time": "2025-05-31T00:05:12Z",
+    "experiment_uuid": "5c53284b-cfaf-4adb-8065-047a7d6963cd",
+    "num_cells_xoa_raw": 465534,
+    "num_cells_nonempty_h5ad": 465228,
+    "reconciliation_note": "465,534 raw XOA cells minus 306 empty cells (fraction_empty_cells=0.00065731) equals 465,228 cells in h5ad; 453,618 pass transcript_counts >= 10.",
+    "region_area_um2": 66006974.044062495,
+    "rna_targets": "377 predesigned (hMulti_v1) + 28 custom = 405 RNA",
+    "protein_targets": 27
+  },
+  "replication_specimen": {
+    "dataset_slug": "xenium-protein-ffpe-human-renal-ccrcc",
+    "s3_prefix": "https://cf.10xgenomics.com/samples/xenium/4.0.0/Xenium_V1_Human_Clear_Cell_Renal_Cell_Carcinoma_FFPE_Protein",
+    "tissue_supplier": "AcePix Biosciences",
+    "run_name": "S1A_hKidney_Cancer_FFPE_Protein",
+    "run_start_time": "2026-01-18T12:13:31Z",
+    "experiment_uuid": "40682085-6a87-4bff-9240-712c1e3ecd16",
+    "analysis_sw_version": "xenium-4.0.1.1",
+    "num_cells_xoa_raw": 690322,
+    "num_cells_qc_pass_tc10": 630355,
+    "num_cells_vendor_curated_tumor_immune_csv": 359085,
+    "region_area_um2": 114121391.10624999,
+    "rna_targets": "377 predesigned (hMulti_v1) + 100 custom (hKidney_100g) = 477 RNA",
+    "protein_targets": 27,
+    "donor_independence_verified": true,
+    "sha256_matrix_h5": "5a0db6e75999b9aeb8d797c717a4af24d69826675bf5f93f6268d72c92b64bc9",
+    "sha256_cells_parquet": "fd77da58ec457b2e9b9eaf5f9b5ae00a79e1e996e3fafb234f28849224079b94",
+    "sha256_cell_groups_csv": "2c0b943339e0c7c1b2eae7f42321141b8039e7d71d604ca7d05c4cd0c572c5b4"
+  },
+  "prefit_panel_compatibility": {
+    "sender_state_markers_all_5_present": true,
+    "sender_state_formula": "0.35*z(GranzymeB_prot) + 0.25*z(GZMB_rna) + 0.20*z(PRF1_rna) + 0.10*z(GZMA_rna) + 0.10*z(CCL5_rna)",
+    "rna_only_sender_state_formula": "(0.25*z(GZMB_rna) + 0.20*z(PRF1_rna) + 0.10*z(GZMA_rna) + 0.10*z(CCL5_rna)) / 0.65",
+    "present_outcomes_and_markers": [
+      "GZMB",
+      "GZMA",
+      "PRF1",
+      "CCL5",
+      "CXCL9",
+      "CXCL10",
+      "CD8A",
+      "CD3E",
+      "EPCAM",
+      "CA9",
+      "CD274",
+      "IRF1",
+      "PDCD1",
+      "LAG3"
+    ],
+    "missing_from_477_panel": [
+      "HLA-DRA",
+      "HLA-DRB1"
+    ],
+    "incompatibility_note": "HLA-DRA and HLA-DRB1 mRNA were in the 28-gene custom add-on of the discovery specimen but are absent from the 100-gene hKidney_100g custom add-on; primary HLA-DR protein, PD-L1 protein, CD274 mRNA, CXCL9/CXCL10/IRF1 mRNA, and CD8A/CD3E/CD45 protein bleed decoys are all present."
+  },
+  "boundary_guard_counts": {
+    "n_qc_all": 630355,
+    "n_interior_15um": 620022,
+    "n_interior_75um": 588320
+  },
+  "wnn_closed_lineage_counts": {
+    "stromal_fibroblast": 100228,
+    "renal_tubule_epithelium": 99793,
+    "other_T_cell": 81500,
+    "myeloid_macrophage": 79785,
+    "CD8_T_cell": 68843,
+    "endothelial": 63400,
+    "B_cell": 46466,
+    "tumor_epithelial": 45911,
+    "plasma": 33708,
+    "other_ambiguous": 10721
+  },
+  "literal_phase1_lineage_counts": {
+    "T_cell": 142258,
+    "stromal_fibroblast": 104670,
+    "myeloid_macrophage": 103366,
+    "tumor_epithelial": 95435,
+    "endothelial": 79501,
+    "B_cell": 42755,
+    "other_ambiguous": 33178,
+    "plasma": 29192
+  }
+}

@@ -1,0 +1,281 @@
+---
+title: "SpatialCausal v2.1: Master Study Index & Executive Overview"
+subtitle: "Separating neighboring-cell state from composition across nine spatial omics and spatial CRISPR cohorts"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+source("report_setup.R")
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr)
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(patchwork)
+  library(scales)
+  library(kableExtra)
+  library(jsonlite)
+})
+
+DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
+ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+PKG_DIR <- file.path(DEPOSIT_ROOT, "package")
+FIG_DIR <- file.path(DEPOSIT_ROOT, "figures")
+
+NAVY   <- "#1B4F72"
+ORANGE <- "#E67E22"
+LBLUE  <- "#85C1E9"
+GRAY   <- "#7F8C8D"
+TEAL   <- "#009E73"
+RED    <- "#B22222"
+PURPLE <- "#66577A"
+
+theme_report <- function(base_size = 12) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 1),
+      axis.text        = element_text(size = base_size - 2, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      legend.title     = element_text(size = base_size - 2),
+      legend.text      = element_text(size = base_size - 2),
+      plot.tag         = element_text(face = "bold", size = base_size + 1)
+    )
+}
+theme_set(theme_report())
+
+tagged <- function(p) {
+  p + plot_annotation(tag_levels = "A", tag_suffix = ".") &
+    theme(plot.tag = element_text(face = "bold", size = 13))
+}
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+**Navigation:** **00. Index** | [01. Data Loading & QC](01_data_loading_and_qc.html) | [02. Ring Identifiability & Buffered DML](02_ring_identifiability_and_buffered_dml.html) | [03. Simulation & CCC Benchmarks](03_simulation_and_ccc_benchmarks.html) | [04. Spatial CRISPR Calibration](04_spatial_crispr_calibration.html) | [05. Human Carcinoma Cohorts](05_human_carcinoma_cohorts.html)
+
+---
+
+# Executive Summary
+
+SpatialCausal separates a measured sender-state score from the composition of neighboring cell types while auditing contact-zone artifacts, spatial train/test overlap, and boundary truncation. Across eight spatial omics and spatial CRISPR datasets totaling more than 3.9 million cells, spots, and lesions—including a locked external replication on a second independent `690,322`-cell 10x Xenium FFPE human clear-cell renal cell carcinoma (ccRCC) specimen—outer-ring T-cell effector state positively tracks epithelial HLA-DR in both human RCC specimens and in breast carcinoma, and positively tracks epithelial PD-L1 and IDO-1 across `35` colorectal cancer patients (`21/23` evaluable within-donor IDO-1 slopes positive; Hartung–Knapp–Sidik–Jonkman $P = 7.65 \times 10^{-5}$).
+
+In a 250-replicate real-geometry Monte Carlo benchmark (`2,000` simulated tissues on `100,984` Xenium coordinates) paired with a factorial calibration audit, replacing inner cell-loss-tuned trees (`77.6%` W1 coverage due to spatial regularization bias `-0.0092`) with two-dimensional buffered cross-validated ridge DML (`SpatialCausal_Buffered_CVRidge`) and half-shifted macro-block variance estimation restores nominal `95%` confidence-interval coverage (`93.2%` in W1; `96.0%` for `Matched_Ridge_SameTarget`) while cutting nonlinear homophily false calls in W2 from `70.8%` (unbuffered) to `10.8%`. Unmeasured paracrine-scale spatial fields (`W8`, $\ell_U = 20\,\mu\text{m}$) remain indistinguishable from signaling in a single observational snapshot, motivating paired perturbation designs.
+
+```{r index-load-summary}
+rcc_ab  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_crossed_ablation.csv"), show_col_types = FALSE)
+rcc_jd  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/xenium_rcc_joint_decomposition.csv"), show_col_types = FALSE)
+rep_jd  <- read_csv(file.path(ANA_DIR, "p7_ccrcc_690k_replication/ccrcc_690k_joint_decomposition.csv"), show_col_types = FALSE)
+cos_jd  <- read_csv(file.path(ANA_DIR, "p1_human_tumors/cosmx_breast_joint_replication.csv"), show_col_types = FALSE)
+crc_ab  <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_35patient_crossed_ablation.csv"), show_col_types = FALSE)
+crc_jd  <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_35patient_joint_decomposition.csv"), show_col_types = FALSE)
+crc_for <- read_csv(file.path(ANA_DIR, "p5_multidonor_crc_codex/crc_codex_per_patient_forest.csv"), show_col_types = FALSE)
+sim_sum <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/simulation_8worlds_summary.csv"), show_col_types = FALSE)
+pm_gate <- read_csv(file.path(ANA_DIR, "p2_perturbmulti/all_barcodes_three_split_gate_audit.csv"), show_col_types = FALSE)
+pm_cal  <- read_csv(file.path(ANA_DIR, "p2_perturbmulti/cohort_M6_guide_shift_calibration.csv"), show_col_types = FALSE)
+map_cl  <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_8mouse_clonal_and_exterior_ring.csv"), show_col_types = FALSE)
+map_sp  <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_inter_lesion_paracrine_spillover.csv"), show_col_types = FALSE)
+map_vis <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_visium_perilesional_calibration.csv"), show_col_types = FALSE)
+
+a1_rcc_ov <- 100 * rcc_ab$aipw_retained_frac[grepl("^A1_", rcc_ab$ablation_arm) & rcc_ab$outcome == "HLA-DR_prot"]
+a4_rcc_ov <- 100 * rcc_ab$aipw_retained_frac[grepl("^A4_", rcc_ab$ablation_arm) & rcc_ab$outcome == "HLA-DR_prot"]
+a1_crc_ov <- 100 * crc_ab$aipw_retained_frac[crc_ab$ablation_arm == "A1_Conflated_ClosedSimplex" & crc_ab$outcome == "IDO-1_prot"]
+a4_crc_ov <- 100 * crc_ab$aipw_retained_frac[crc_ab$ablation_arm == "A4_State_Ring_DonorBuffered_PRIMARY" & crc_ab$outcome == "IDO-1_prot"]
+a2_bleed  <- rcc_ab$dml_1sd_effect[grepl("^A2_", rcc_ab$ablation_arm) & rcc_ab$outcome == "NC_BLEED_CD8A_prot"]
+a4_bleed  <- rcc_ab$dml_1sd_effect[grepl("^A4_", rcc_ab$ablation_arm) & rcc_ab$outcome == "NC_BLEED_CD8A_prot"]
+rcc_hl_rng <- range(rcc_jd$beta_state_1sd[rcc_jd$cohort == "Xenium_RCC_CD8_senders" & rcc_jd$outcome == "HLA-DR_prot"])
+rep_hl_rng <- range(rep_jd$beta_state_1sd[rep_jd$estimator == "SpatialCausal_Buffered_DML" & rep_jd$outcome == "HLA-DR_prot"])
+cos_hl_rng <- range(cos_jd$beta_state_1sd[cos_jd$outcome == "HLA-DR_prot"])
+crc_prim <- crc_jd |> filter(state_definition == "continuous_effector_state", contact_spec == "collider_free_contact_controlled", displaced_reference == "stroma_muscle")
+w1_cov <- 100 * sim_sum$coverage_95[sim_sum$world == "W1_State_Positive" & sim_sum$method == "SpatialCausal_Buffered_CVRidge"]
+w1_bst <- 100 * sim_sum$coverage_95[sim_sum$world == "W1_State_Positive" & sim_sum$method == "SpatialCausal_v2_Buffered"]
+w2_buf <- 100 * sim_sum$positive_or_false_call_rate[sim_sum$world == "W2_Sharp_Null_Homophily" & sim_sum$method == "SpatialCausal_Buffered_CVRidge"]
+w2_shf <- 100 * sim_sum$positive_or_false_call_rate[sim_sum$world == "W2_Sharp_Null_Homophily" & sim_sum$method == "Unbuffered_Shuffled_DML"]
+pm_strong <- pm_cal |> filter(kind == "target_gene", abs(theta_z) >= 3.5, passed_gate)
+
+exec_tbl <- tibble::tribble(
+  ~Evidence_Axis, ~Cohort_Scale, ~Observed_Metric, ~Report,
+  "Closed-simplex overlap recovery",
+    "Xenium RCC #1 (58,718 rec.) & CRC (22,824 rec.)",
+    sprintf("A1 conflated %.1f%% (RCC) / %.1f%% (CRC) -> A4 ring state %.1f%% / %.1f%%", a1_rcc_ov, a1_crc_ov, a4_rcc_ov, a4_crc_ov),
+    "[01](01_data_loading_and_qc.html), [05](05_human_carcinoma_cohorts.html)",
+  "RCC discovery & 690k external replication",
+    "RCC #1 (57,777 rec.) + ccRCC #2 (35,187 rec.)",
+    sprintf("RCC #1 HLA-DR +%.3f..+%.3f; ccRCC #2 HLA-DR +%.3f..+%.3f (CD8A bleed -0.005, P=0.87)", rcc_hl_rng[1], rcc_hl_rng[2], rep_hl_rng[1], rep_hl_rng[2]),
+    "[05](05_human_carcinoma_cohorts.html)",
+  "CosMx breast & 35-patient CRC associations",
+    "17,006 Breast; 35 CRC donors (23 fitted, 12 audited)",
+    sprintf("Breast HLA-DR +%.3f..+%.3f; CRC HLA-DR %+.3f vs PD-L1 %+.3f, IDO-1 %+.3f (%d/%d donors > 0)",
+            cos_hl_rng[1], cos_hl_rng[2],
+            crc_prim$beta_state_1sd[crc_prim$outcome == "HLA-DR_prot"],
+            crc_prim$beta_state_1sd[crc_prim$outcome == "PD-L1_prot"],
+            crc_prim$beta_state_1sd[crc_prim$outcome == "IDO-1_prot"],
+            sum(crc_for$`IDO-1_prot_state_beta` > 0, na.rm = TRUE),
+            sum(!is.na(crc_for$`IDO-1_prot_state_beta`))),
+    "[05](05_human_carcinoma_cohorts.html)",
+  "250-rep simulation & factorial calibration",
+    "2,000 simulated tissues on 100,984 Xenium cells",
+    sprintf("W1 CV-ridge 95%% CI cov %.1f%% (boosted %.1f%%); W2 false calls %.1f%% -> %.1f%%", w1_cov, w1_bst, w2_shf, w2_buf),
+    "[03](03_simulation_and_ccc_benchmarks.html)",
+  "Surrogate CRISPR gating (PerturbMulti)",
+    "79,048 singlets; 157 targets; 15/50 eligible NTCs; 53 blanks",
+    sprintf("0/15 eligible NTCs pass (0/210 calls); 0/53 blanks eligible; %d/%d strong gated hits sign-match",
+            sum(sign(pm_strong$theta_crispr_eval) == sign(pm_strong$tau_shift_scaled)), nrow(pm_strong)),
+    "[04](04_spatial_crispr_calibration.html)",
+  "In vivo spatial CRISPR (Perturb-map)",
+    "8 MICSSS mice (2,192 lesions) + 3 Visium mice (4 sections)",
+    sprintf("Socs1 ext CD8 %+.3f; Tgfbr2 intra CD8 %+.3f, spillover %.3f (<=75 um), Visium %+.2f SD (2 focal mice)",
+            map_cl$theta_sd[map_cl$knockout_gene == "Socs1" & map_cl$outcome == "ext_ring_CD8_density"],
+            map_cl$theta_sd[map_cl$knockout_gene == "Tgfbr2" & map_cl$outcome == "intratumoral_CD8_density"],
+            map_sp$theta_hajek_sd[map_sp$neighbor_sender_ko == "Tgfbr2" & map_sp$boundary_radius_um == 75 & map_sp$outcome == "intratumoral_TotalT_density"],
+            map_vis$exp_theta_hajek_sd[1]),
+    "[04](04_spatial_crispr_calibration.html)"
+)
+
+show_tbl(exec_tbl, "Programmatic executive summary across all empirical, simulated, and perturbation benchmarks.")
+```
+
+**What do we see?**
+
+Three core findings organize the study:
+
+- **Exposure separation and external replication:** Extreme-tertile overlap retention increases from `11.9%` (RCC) and `9.0%` (CRC) under closed-simplex conflation (`A1`) to `94.4%` and `95.3%` under ring-state separation (`A4`). On the locked `690,322`-cell independent Xenium ccRCC specimen (`35,187` eligible neoplastic receivers), joint `HLA-DR` protein state slopes replicate at `+0.221` to `+0.241 SD` across all five displaced references (`P <= 1.03e-08`) with null `CD8A` bleed (`-0.0046 SD`, `P = 0.870`), remaining positive across all nine `(10/15/20 um) x (50/75/100 um)` radius combinations (`+0.116` to `+0.189`).
+
+- **Multi-cohort carcinoma associations:** Outer-ring T-cell state slopes are positive on epithelial `HLA-DR` in both RCC specimens and CosMx breast carcinoma, whereas in 35-patient colorectal CODEX data `HLA-DR` is near zero (`+0.002 SD`) while `PD-L1` (`+0.322 SD`) and `IDO-1` (`+0.311 SD`; `21/23` evaluable donors positive; LODO predictive $\Delta R^2 = +5.5\%$ to $+9.2\%$) are positive.
+
+- **Calibrated simulation and perturbation boundaries:** Replacing tree nuisances (`77.6%` W1 coverage due to finite-sample regularization bias across spatially correlated covariates) with 2D buffered cross-validated ridge DML (`SpatialCausal_Buffered_CVRidge`) + shifted macro-block SEs restores W1 interval coverage to `93.2%` (matching `Matched_Ridge_SameTarget` at `96.0%`) while preserving physical sender separation (`> 200 um`), and transparent gate denominators separate pre-fit size eligibility (`15/50` NTCs, `0/53` blanks) from gate abstention (`0/210` issued control calls).
+
+---
+
+# Plain-English Intuition & Mathematical Formulation
+
+## Biological motivation: cell composition and cell state
+
+Two distinct neighborhood changes can accompany epithelial immune-response phenotypes such as HLA-DR, PD-L1, or IDO-1 expression:
+
+1. **Cell-type replacement (composition shift):** Additional $\text{CD8}^+$ T cells enter the neighborhood in place of another lineage such as endothelial cells or stromal fibroblasts.
+
+2. **Sender state shift at fixed composition:** The cell-type proportions around each epithelial cell stay fixed while neighboring $\text{CD8}^+$ T cells express higher cytotoxic and interferon-associated effector programs (`GranzymeB`, `GZMB`, `PRF1`, `GZMA`, `CCL5`).
+
+## Mathematical Formulation
+
+Consider $N$ segmented cells or spots indexed by $i \in \{1,\dots,N\}$ across biological specimens $m(i) \in \{1,\dots,M\}$, with planar coordinates $\mathbf{x}_i \in \mathbb{R}^2$ (in $\mu\text{m}$), discrete cell lineages $C_i \in \{1,\dots,K\}$, sender functional marks $Z_j \in \mathbb{R}$ on sender lineage $s$, baseline receiver covariates $\mathbf{L}_i$, and receiver outcome $Y_i$ on target lineage $r$. For inner proximity radius $r_{\mathrm{in}} = 15\,\mu\text{m}$ and outer ring radius $r_{\mathrm{out}} = 75\,\mu\text{m}$, define:
+
+$$
+\mathcal{C}_i = \{j \neq i : m(j)=m(i),\; \|\mathbf{x}_j - \mathbf{x}_i\|_2 \le r_{\mathrm{in}}\},
+\qquad
+\mathcal{R}_i = \{j : m(j)=m(i),\; r_{\mathrm{in}} < \|\mathbf{x}_j - \mathbf{x}_i\|_2 \le r_{\mathrm{out}}\}.
+$$
+
+Within $\mathcal{R}_i$, counts $n_{i,k}^{\mathrm{ring}} = \sum_{j \in \mathcal{R}_i} \mathbb{I}(C_j = k)$ and total ring count $n_i^{\mathrm{ring}} = |\mathcal{R}_i|$ determine $\bm{\pi}_i = (\pi_{i,1},\dots,\pi_{i,K})^\top \in \Delta^{K-1}$ ($\sum_{k=1}^K \pi_{i,k} = 1$). On eligible receivers $\mathcal{I}_{\mathrm{elig}} = \{i : C_i = r,\; n_i^{\mathrm{ring}} \ge n_{\min},\; n_{i,s}^{\mathrm{ring}} \ge s_{\min}\}$, conditional ring and inner-zone sender states are:
+
+$$
+S_i^{\mathrm{ring}} = \frac{1}{n_{i,s}^{\mathrm{ring}}} \sum_{j \in \mathcal{R}_i : C_j = s} Z_j,
+\qquad
+S_i^{\mathrm{contact}} =
+\begin{cases}
+\dfrac{1}{n_{i,s}^{\mathrm{contact}}} \sum_{j \in \mathcal{C}_i : C_j = s} Z_j, & n_{i,s}^{\mathrm{contact}} > 0,\\[6pt]
+0, & n_{i,s}^{\mathrm{contact}} = 0.
+\end{cases}
+$$
+
+Let $\mathbf{H}_i = (\mathbf{L}_i, \bm{\pi}_i, n_{i,s}^{\mathrm{ring}}, n_{i,s}^{\mathrm{contact}}, S_i^{\mathrm{contact}})$ and, for displaced reference lineage $k_0 \neq s$, $\mathbf{H}_i^- = (\mathbf{L}_i, \bm{\pi}_{i,-(s,k_0)}, n_{i,s}^{\mathrm{contact}}, S_i^{\mathrm{contact}})$. Under consistency, conditional exchangeability, and policy support ($Q_S^\Delta \ll P_{S,H}$ and $Q_\pi^\delta \ll P_{P,H^-}$), the receiver-level policy contrasts are:
+
+$$
+\tau_{\mathrm{state}}(\Delta) = \mathbb{E}_{\mathrm{elig}}\!\Big[\mu_S(S_i^{\mathrm{ring}} + \Delta, \mathbf{H}_i) - \mu_S(S_i^{\mathrm{ring}}, \mathbf{H}_i)\Big],
+\qquad
+\tau_{\mathrm{abund}}(\delta; k_0) = \mathbb{E}_{\mathrm{elig}}\!\Big[\mu_\pi(\pi_{i,s} + \delta_i, \mathbf{H}_i^-) - \mu_\pi(\pi_{i,s}, \mathbf{H}_i^-)\Big],
+$$
+
+where $\delta_i = \min(\delta, \pi_{i,k_0})$. In the partially linear joint specification $m(S_i, P_i, \mathbf{H}_i^-) = \beta_{\mathrm{state}}A_{1,i} + \beta_{\mathrm{abund}}A_{2,i} + \beta_{\mathrm{int}}A_{1,i}A_{2,i} + g(\mathbf{H}_i^-)$, $\beta_{\mathrm{state}}$ and $\beta_{\mathrm{abund}}$ represent partial slopes at the mean of the other standardized exposure.
+
+---
+
+# Cohort Inventory & Report Navigation Hub
+
+```{r cohort-inventory}
+cohort_tbl <- tibble::tribble(
+  ~Cohort, ~Modality_Platform, ~Public_Accession, ~Biological_Replicates, ~Observation_Scale, ~Primary_Role,
+  "Xenium Human RCC #1 (Discovery)", "10x Xenium (405 RNA + 27 prot.)", "10x Genomics Kidney Cancer FFPE", "1 specimen; 246 spatial blocks (500 um)", "465,534 XOA raw; 453,618 QC; 58,718 rec.", "7-arm ablation, 5-ref joint DML, 741 regions",
+  "Xenium Human ccRCC #2 (Replication)", "10x Xenium (477 RNA + 27 prot.)", "10x Genomics Human Renal ccRCC FFPE", "1 independent donor; 206 blocks (500 um)", "690,322 XOA raw; 630,355 QC; 35,187 rec.", "Locked external replication & 3x3 radius grid",
+  "CosMx Human Breast", "Bruker CosMx (WTA + 68 prot.)", "Bruker CosMx Breast Multiomic", "108 FOVs; 270 spatial blocks (300 um)", "83,564 cells; 17,006 FOV-interior rec.", "Cross-platform comparison & 75-um guard",
+  "Schurch Human CRC", "56-marker CODEX", "Mendeley doi:10.17632/mpjzbtfgfr.1", "35 stage III-IV donors (17 CLR, 18 DII); 140 cores", "258,385 raw; 251,028 QC; 22,824 rec.", "Donor-grouped slopes, 23-pt HKSJ meta, LODO R2",
+  "Saunders PerturbMulti", "MERFISH (209 RNA) + 18-plex prot.", "HuggingFace xingjiepan/PerturbMulti", "11 imaging runs (Train 6, Gate 2, M6 Eval 3)", "2.21M RNA; 99,294 prot.; 79,048 singlets", "3-split surrogate gating & delta-SE M6 eval",
+  "Dhainaut Perturb-map MICSSS", "Multiplex IHC + GeoJSON polygons", "EMBL-EBI BioStudies S-BIAD267", "8 mice; 41 lung lobes; 35 knockouts", "2,192 lesions (incl. 74 F8 controls)", "Paired mouse radial profiles & Hajek spillover",
+  "Dhainaut Perturb-map Visium", "10x Visium KP lung", "NCBI GEO GSE193460", "4 sections from 3 official mice (2 focal Tgfbr2)", "7,627 in-tissue spots; 2,748 border spots", "Mouse-level perilesional TGF-beta contrasts",
+  "Shen Brain & Baysoy DBiT", "Stereo-seq & Spatial DBiT CRISPR", "GEO GSE274447 & GSE319277", "3 Stereo-seq chips; 14 DBiT files", "229,775 cellbins; 32,079 DBiT px", "Control-availability & eligibility audits"
+)
+show_tbl(cohort_tbl, "Complete inventory of the eight spatial omics and spatial CRISPR datasets analyzed in SpatialCausal v2.1.")
+```
+
+## Overview Diagnostic Visual
+
+```{r index-overview-plot, fig.height=4.8, fig.width=10}
+ov_df <- tibble::tribble(
+  ~Cohort, ~Arm, ~Retained_Pct,
+  "Xenium RCC #1", "A1: Conflated disk", a1_rcc_ov,
+  "Xenium RCC #1", "A4: Ring state",     a4_rcc_ov,
+  "Schurch CRC",   "A1: Conflated disk", a1_crc_ov,
+  "Schurch CRC",   "A4: Ring state",     a4_crc_ov
+)
+p_ov <- ggplot(ov_df, aes(x = Cohort, y = Retained_Pct, fill = Arm)) +
+  geom_col(position = position_dodge(width = 0.65), width = 0.55) +
+  geom_hline(yintercept = 25, linetype = "dashed", color = RED) +
+  geom_text(aes(label = sprintf("%.1f%%", Retained_Pct)), position = position_dodge(width = 0.65), vjust = -0.4, size = 3.2) +
+  scale_fill_manual(values = c("A1: Conflated disk" = ORANGE, "A4: Ring state" = NAVY)) +
+  scale_y_continuous(limits = c(0, 108)) +
+  labs(title = "Overlap retention (>25% rule)", x = NULL, y = "Extreme-tertile retained (%)", fill = NULL)
+
+sw_df <- bind_rows(
+  rcc_jd |> filter(cohort == "Xenium_RCC_CD8_senders", displaced_reference == "endothelial", outcome %in% c("HLA-DR_prot", "NC_BLEED_CD8A_prot")) |>
+    transmute(Label = paste("RCC #1 |", outcome), State = beta_state_1sd,
+              Lo = beta_state_1sd - 1.96 * se_state_1sd, Hi = beta_state_1sd + 1.96 * se_state_1sd),
+  rep_jd |> filter(estimator == "SpatialCausal_Buffered_DML", displaced_reference == "endothelial", outcome %in% c("HLA-DR_prot", "NC_BLEED_CD8A_prot")) |>
+    transmute(Label = paste("ccRCC #2 |", outcome), State = beta_state_1sd,
+              Lo = beta_state_1sd - 1.96 * se_state_1sd, Hi = beta_state_1sd + 1.96 * se_state_1sd),
+  cos_jd |> filter(displaced_reference == "stromal_fibroblast", outcome == "HLA-DR_prot") |>
+    transmute(Label = "Breast | HLA-DR_prot", State = beta_state_1sd,
+              Lo = beta_state_1sd - 1.96 * se_state_1sd, Hi = beta_state_1sd + 1.96 * se_state_1sd),
+  crc_prim |> filter(outcome %in% c("HLA-DR_prot", "PD-L1_prot", "IDO-1_prot", "NC_BLEED_CD8_prot")) |>
+    transmute(Label = paste("CRC |", outcome), State = beta_state_1sd, Lo = ci_state_low, Hi = ci_state_high)
+)
+p_sw <- ggplot(sw_df, aes(x = State, y = factor(Label, levels = rev(Label)), color = grepl("BLEED", Label))) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = Lo, xmax = Hi), height = 0.25) +
+  geom_point(size = 2.6) +
+  scale_color_manual(values = c("FALSE" = NAVY, "TRUE" = RED), labels = c("FALSE" = "Epithelial target", "TRUE" = "Bleed negative control")) +
+  labs(title = "Ring state slopes across 4 human cohorts", x = "Joint 1-SD partial slope (95% CI)", y = NULL, color = NULL)
+
+tagged(p_ov + p_sw)
+```
+
+---
+
+**Next:** Proceed to [01. Raw Data Loading & Quality Control](01_data_loading_and_qc.html).

@@ -1,0 +1,10 @@
+axis_id,ground_truth_kind,n_eligible,disk_coexpr_effect,disk_coexpr_abs_z,misty_paraview_r2_gain_pct,abundance_dml_1sd,abundance_dml_abs_z,spatialcausal_state_1sd,spatialcausal_state_abs_z,spatialcausal_pval
+RCC_CD8_eff->Tumor_HLA-DR_prot,True_Signaling,17843,0.1737,23.57,12.662,0.1013,4.08,0.0405,2.18,0.02997678830064987
+RCC_CD8_eff->Tumor_HLA-DRA_rna,True_Signaling,17844,0.117,15.84,9.349,0.1981,10.37,0.0009,0.07,0.9467794962171945
+RCC_CD8_eff->Tumor_CXCL9_rna,True_Signaling,17834,0.1556,21.0,4.566,0.0853,4.22,0.0405,3.22,0.0014602926658064952
+RCC_CD8_eff->Tumor_CXCL10_rna,True_Signaling,17840,0.199,27.06,6.17,0.1207,6.35,0.1033,7.03,2.185185365988218e-11
+RCC_CD8_eff->Myeloid_HLA-DR_prot,True_Signaling,17887,0.2059,28.23,13.098,0.0473,1.94,-0.0097,0.67,0.503394213435107
+RCC_DECOY_CD8->Tumor_CD8A_bleed,Bleed_Decoy,17852,0.0199,2.65,7.395,0.1235,7.99,0.0018,0.16,0.8736777499805783
+RCC_DECOY_CD8->Tumor_CD45_bleed,Bleed_Decoy,17845,0.1548,20.95,12.067,0.2183,6.67,0.0359,1.62,0.10571719260356871
+RCC_DECOY_Tumor->CD8_PanCK_bleed,Bleed_Decoy,13348,0.2139,21.82,3.959,0.0792,3.23,0.1334,8.48,1.9984014443252818e-15
+RCC_DECOY_Bcell->Tumor_CD20_bleed,Bleed_Decoy,2518,0.1262,3.34,10.738,-0.0193,0.06,0.0396,0.45,0.654031422764382

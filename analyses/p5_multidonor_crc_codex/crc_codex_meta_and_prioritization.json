@@ -1,0 +1,144 @@
+{
+  "HLA-DR_prot_state": {
+    "k_patients": 23,
+    "fe_mean": -0.0609,
+    "re_mean": 0.0178,
+    "re_se": 0.0472,
+    "re_ci_low": -0.0748,
+    "re_ci_high": 0.1104,
+    "re_pval": 0.7061500670900958,
+    "Q_stat": 529.15,
+    "I2_pct": 95.8,
+    "tau2": 0.04329,
+    "frac_patients_positive": 0.5217,
+    "sign_test_binom_pval": 1.0
+  },
+  "HLA-DR_prot_abundance": {
+    "k_patients": 23,
+    "fe_mean": -0.0189,
+    "re_mean": 0.006,
+    "re_se": 0.0375,
+    "re_ci_low": -0.0675,
+    "re_ci_high": 0.0795,
+    "re_pval": 0.8735655405568624,
+    "Q_stat": 339.37,
+    "I2_pct": 93.5,
+    "tau2": 0.02419
+  },
+  "PD-L1_prot_state": {
+    "k_patients": 23,
+    "fe_mean": -0.0238,
+    "re_mean": 0.0577,
+    "re_se": 0.0311,
+    "re_ci_low": -0.0032,
+    "re_ci_high": 0.1187,
+    "re_pval": 0.06347016507063895,
+    "Q_stat": 489.63,
+    "I2_pct": 95.5,
+    "tau2": 0.0173,
+    "frac_patients_positive": 0.4783,
+    "sign_test_binom_pval": 1.0
+  },
+  "PD-L1_prot_abundance": {
+    "k_patients": 23,
+    "fe_mean": -0.0268,
+    "re_mean": 0.0058,
+    "re_se": 0.0346,
+    "re_ci_low": -0.0619,
+    "re_ci_high": 0.0736,
+    "re_pval": 0.8661769121319887,
+    "Q_stat": 456.58,
+    "I2_pct": 95.2,
+    "tau2": 0.02048
+  },
+  "IDO-1_prot_state": {
+    "k_patients": 23,
+    "fe_mean": 0.154,
+    "re_mean": 0.1765,
+    "re_se": 0.0302,
+    "re_ci_low": 0.1174,
+    "re_ci_high": 0.2356,
+    "re_pval": 4.7954548476622944e-09,
+    "Q_stat": 249.47,
+    "I2_pct": 91.2,
+    "tau2": 0.01679,
+    "frac_patients_positive": 0.913,
+    "sign_test_binom_pval": 6.604194641113281e-05
+  },
+  "IDO-1_prot_abundance": {
+    "k_patients": 23,
+    "fe_mean": 0.0074,
+    "re_mean": 0.0317,
+    "re_se": 0.0464,
+    "re_ci_low": -0.0593,
+    "re_ci_high": 0.1228,
+    "re_pval": 0.4941888819747249,
+    "Q_stat": 476.28,
+    "I2_pct": 95.4,
+    "tau2": 0.04362
+  },
+  "NC_BLEED_CD8_prot_state": {
+    "k_patients": 23,
+    "fe_mean": 0.0024,
+    "re_mean": 0.0305,
+    "re_se": 0.0545,
+    "re_ci_low": -0.0764,
+    "re_ci_high": 0.1373,
+    "re_pval": 0.5761674076095675,
+    "Q_stat": 786.38,
+    "I2_pct": 97.2,
+    "tau2": 0.06253,
+    "frac_patients_positive": 0.6087,
+    "sign_test_binom_pval": 0.4048728942871094
+  },
+  "NC_BLEED_CD8_prot_abundance": {
+    "k_patients": 23,
+    "fe_mean": 0.0947,
+    "re_mean": 0.075,
+    "re_se": 0.0369,
+    "re_ci_low": 0.0027,
+    "re_ci_high": 0.1473,
+    "re_pval": 0.04201394460237579,
+    "Q_stat": 291.76,
+    "I2_pct": 92.5,
+    "tau2": 0.02377
+  },
+  "cross_patient_core_prioritization": {
+    "n_evaluable_cores": 120,
+    "n_cross_patient_abundance_matched_pairs": 681,
+    "frac_higher_state_higher_hladr": 0.6094,
+    "frac_higher_state_higher_ifng_triad": 0.8385,
+    "spearman_state_ifng_triad": 0.5871,
+    "spearman_abundance_ifng_triad": -0.2426,
+    "elapsed_sec": 141.0
+  },
+  "IDO-1_prot_state_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.1765,
+    "hksj_se": 0.0364,
+    "hksj_ci_low": 0.101,
+    "hksj_ci_high": 0.2521,
+    "hksj_t_pval": 7.648441184388686e-05
+  },
+  "IDO-1_prot_state_common_pooled_sd_hksj": {
+    "k_donors": 23,
+    "re_mean": 0.3659,
+    "hksj_se": 0.088,
+    "hksj_ci_low": 0.1834,
+    "hksj_ci_high": 0.5484,
+    "hksj_t_pval": 0.00041058429136549225
+  },
+  "non_evaluable_12_donors_summary": {
+    "n_non_evaluable_donors": 12,
+    "by_immune_group": {
+      "CLR": 8,
+      "DII": 4
+    },
+    "n_below_35_eligible_receivers": 0,
+    "n_insufficient_within_donor_blocks_after_purge": 12,
+    "median_ring_eligible_receivers_non_evaluable": 228.5,
+    "median_ring_eligible_receivers_evaluable": 684.0,
+    "total_ring_eligible_receivers_non_evaluable": 3567,
+    "note": "All 35 donors (including all 12 individually non-evaluable donors with 76..690 eligible cells; total 3,567 eligible receivers across those 12 donors) ARE included in the primary 35-donor pooled donor-clustered joint decomposition (N = 22,824)."
+  }
+}

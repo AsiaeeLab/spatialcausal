@@ -1,0 +1,48 @@
+{
+  "n_ntc_total": 50,
+  "n_ntc_eligible": 15,
+  "n_ntc_passed": 0,
+  "n_ntc_contrasts_evaluated": 210,
+  "n_ntc_ungated_false_calls_cond_se": 62,
+  "n_ntc_ungated_false_calls_delta_se": 0,
+  "n_blanks_total": 53,
+  "n_blanks_eligible": 0,
+  "all_8_passing_genes": {
+    "subset": "all_8_passing_genes_112_contrasts",
+    "n_genes": 8,
+    "n_contrasts": 112,
+    "pooled_sign_concordance": 0.6071,
+    "gene_equal_weight_sign_concordance": 0.6071,
+    "gene_cluster_boot_sign_ci95": [
+      0.5,
+      0.6964
+    ],
+    "rmse_tau": 0.1891,
+    "rmse_zero": 0.1971,
+    "gene_cluster_boot_rmse_diff_ci95": [
+      -0.0156,
+      -0.0023
+    ],
+    "median_se_inflation_delta_over_cond": 1.1085,
+    "max_se_inflation_delta_over_cond": 6.1333
+  },
+  "strong_hits_in_passing_genes": {
+    "subset": "strong_hits_5_genes_22_contrasts",
+    "n_genes": 5,
+    "n_contrasts": 22,
+    "pooled_sign_concordance": 0.6818,
+    "gene_equal_weight_sign_concordance": 0.68,
+    "gene_cluster_boot_sign_ci95": [
+      0.3913,
+      1.0
+    ],
+    "rmse_tau": 0.297,
+    "rmse_zero": 0.3111,
+    "gene_cluster_boot_rmse_diff_ci95": [
+      -0.0343,
+      0.0013
+    ],
+    "median_se_inflation_delta_over_cond": 1.0688,
+    "max_se_inflation_delta_over_cond": 4.8182
+  }
+}

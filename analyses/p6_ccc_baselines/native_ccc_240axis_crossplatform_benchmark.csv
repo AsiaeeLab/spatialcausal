@@ -1,0 +1,6 @@
+method,n_shared_candidates,within_xenium_auroc,within_cosmx_auroc,zeroshot_xenium_to_cosmx_auroc,zeroshot_xenium_to_cosmx_ap,zeroshot_top20_precision_on_cosmx,cross_platform_score_spearman,spearman_with_sender_abundance,cosmx_zero_score_fraction
+CellChat (mass-action),240,0.4882,0.507,0.4984,0.2114,0.15,0.2044,0.0328,0.9917
+LIANA+ (consensus rank),240,0.5039,0.5303,0.583,0.266,0.3,0.5814,-0.0187,0.0
+SpatialDM (bivariate Moran's I),240,0.458,0.4922,0.4742,0.2072,0.1,0.1488,-0.0238,0.0
+COMMOT (optimal transport),240,0.575,0.4748,0.536,0.2289,0.25,0.4727,0.4786,0.6708
+SpatialCausal_RNA_Gate (no protein input),240,0.6037,0.5184,0.4944,0.2331,0.25,-0.0196,0.1609,0.9333

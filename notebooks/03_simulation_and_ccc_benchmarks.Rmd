@@ -1,0 +1,268 @@
+---
+title: "03. Real-Geometry Eight-World Simulations, Factorial Calibration & CCC Benchmarks"
+subtitle: "250-replicate Monte Carlo stress tests (2,000 simulated tissues), factorial W1/W5 calibration, matched RidgeCV comparison, and 240-axis RNA CCC benchmarks"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+source("report_setup.R")
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr)
+  library(dplyr)
+  library(tidyr)
+  library(forcats)
+  library(ggplot2)
+  library(patchwork)
+  library(scales)
+  library(kableExtra)
+  library(jsonlite)
+})
+
+DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
+ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+
+NAVY   <- "#1B4F72"
+ORANGE <- "#E67E22"
+LBLUE  <- "#85C1E9"
+GRAY   <- "#7F8C8D"
+TEAL   <- "#009E73"
+RED    <- "#B22222"
+PURPLE <- "#66577A"
+
+theme_report <- function(base_size = 12) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 1),
+      axis.text        = element_text(size = base_size - 2, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      plot.tag         = element_text(face = "bold", size = base_size + 1)
+    )
+}
+theme_set(theme_report())
+
+tagged <- function(p) {
+  p + plot_annotation(tag_levels = "A", tag_suffix = ".") &
+    theme(plot.tag = element_text(face = "bold", size = 13))
+}
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python py-setup, include=FALSE}
+import os
+from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+ANA_DIR = Path(r.ANA_DIR)
+import numpy as np
+import pandas as pd
+```
+
+**Navigation:** [00. Index](00_index.html) | [01. Data Loading & QC](01_data_loading_and_qc.html) | [02. Ring Identifiability & Buffered DML](02_ring_identifiability_and_buffered_dml.html) | **03. Simulation & CCC Benchmarks** | [04. Spatial CRISPR Calibration](04_spatial_crispr_calibration.html) | [05. Human Carcinoma Cohorts](05_human_carcinoma_cohorts.html)
+
+---
+
+# Executive Summary
+
+This report evaluates `SpatialCausal v2.1` across `250` Monte Carlo replicates per world (`2,000` simulated tissues on `100,984` real Xenium coordinates; `14,360` eligible receivers), directly comparing against a matched composition-adjusted `RidgeCV` baseline (`Matched_Ridge_SameTarget`) and `Matched_OLS_SameTarget` on identical ring exposures, composition covariates, contact controls, and shifted macro-block variance estimation:
+
+1. **Factorial calibration resolution of W1 (`76.3%` -> `93.2%`):** Separating split geometry (`Buffered_Strip_1D` vs `Buffered_Interleaved_2D`), nuisance regularization (`Raw_Tree_HGBT` vs `CV_Stacked_Linear_HGBT` vs `CV_Ridge` vs `Matched_RidgeCV`), and variance estimation (`cell_iid` vs `single_grid` vs `shifted_blocks`) demonstrates that tree-based nuisances tuned by cell-level loss overfit spatially correlated covariates across the `200 um` purge moat (`bias = -0.0069` to `-0.0092`, `77.6%`–`84.0%` coverage). Using buffered cross-validated ridge DML (`SpatialCausal_Buffered_CVRidge`: `mean = 0.2499`, `bias = -0.0001`, `RMSE = 0.0079`) with shifted macro-block SEs restores `93.2%` CI coverage in `W1` (`96.0%` for `Matched_Ridge_SameTarget`, `95.2%` for `Oracle_NoSplit`) and `94.0%` in `W5`, while propagating first-stage $\mathrm{SE}(\hat{\Delta}_g)$ improves `W7` (`84.0%` vs `79.6%` legacy).
+
+2. **Common-scale vs. subset-scale collider decomposition in `W5`:** Exporting raw slopes, full-cohort exposure SDs, and within-subset exposure SDs shows that restricting to zero-contact cells drops the slope from `0.2500` to `0.0597` on the common full-cohort SD scale (`76.1%` genuine selection-collider bias) and `0.0545` on the within-subset SD scale (`2.1` percentage points from `8.9%` exposure-SD compression).
+
+3. **Transparent abstention and unmeasured-field limits:** In `W6` (batch-confounded weak surrogate), gated SpatialCausal abstains in `249/250` (`99.6%`) replicates (`0/250 = 0.0%` issued false calls vs `86.4%` ungated). In `W8` ($20\,\mu\text{m}$ unmeasured paracrine-scale Gaussian field), all observational ring estimators exhibit `100%` false calls as formalized by Proposition 2.
+
+---
+
+# Eight-World Real-Geometry Simulation Benchmark (`W1`–`W8`, `250` Replicates/World)
+
+```{r sim-load-and-table}
+sim_sum <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/simulation_8worlds_summary.csv"), show_col_types = FALSE)
+sim_rep <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/simulation_8worlds_replicates.csv"), show_col_types = FALSE)
+fac_cal <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/factorial_calibration_benchmark.csv"), show_col_types = FALSE)
+w5_dec  <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/w5_common_scale_decomposition.csv"), show_col_types = FALSE)
+rng_grd <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/spatial_range_calibration_grid.csv"), show_col_types = FALSE)
+
+show_tbl(
+  sim_sum |>
+    filter(method != "Always_Zero") |>
+    mutate(across(c(frac_evaluable, true_tau, mean_est, bias, emp_sd, mean_se, rmse, mean_ci_width), ~ round(., 4)),
+           cov_pct = round(100 * coverage_95, 1),
+           call_pct = round(100 * positive_or_false_call_rate, 1)) |>
+    select(world, method, n_reps, frac_evaluable, true_tau, mean_est, bias, emp_sd, mean_se, rmse, mean_ci_width, cov_pct, call_pct),
+  "Complete 8-world real-geometry simulation summary (250 replicates per world; bias, empirical SD, mean SE, CI width, coverage, and call rate)."
+)
+```
+
+## Coverage, null false calls, and replicate distributions (`Fig. 3A–B`)
+
+```{r sim-plots, fig.height=8.2, fig.width=10.5}
+key_methods <- c("SpatialCausal_Buffered_CVRidge", "SpatialCausal_v2_Buffered", "Matched_Ridge_SameTarget",
+                 "Unbuffered_Shuffled_DML", "ContactDrop_Restricted_Ring", "Naive_LR_Score")
+
+p_cov <- ggplot(
+  sim_sum |> filter(method %in% key_methods,
+                    world %in% c("W1_State_Positive", "W2_Sharp_Null_Homophily", "W3_Abundance_Only_No_State",
+                                 "W4_Lateral_Contact_Bleed", "W5_Collider_Recruitment", "W7_Strong_Surrogate_Pos", "W8_P12_MicroNiche_Ceiling")),
+  aes(x = 100 * coverage_95, y = reorder(world, coverage_95), color = method)
+) +
+  geom_vline(xintercept = 95, linetype = "dashed", color = GRAY) +
+  geom_point(size = 2.8, position = position_dodge(width = 0.55)) +
+  scale_color_manual(values = c(
+    "SpatialCausal_Buffered_CVRidge" = NAVY, "SpatialCausal_v2_Buffered" = LBLUE, "Matched_Ridge_SameTarget" = TEAL,
+    "Unbuffered_Shuffled_DML" = RED, "ContactDrop_Restricted_Ring" = ORANGE, "Naive_LR_Score" = PURPLE
+  )) +
+  labs(title = "Empirical 95% CI coverage across worlds (250 reps)", x = "95% CI coverage (%)", y = NULL, color = NULL)
+
+required_null_pairs <- tibble::tribble(
+  ~world, ~method,
+  "W2_Sharp_Null_Homophily", "SpatialCausal_v2_Buffered",
+  "W2_Sharp_Null_Homophily", "Unbuffered_Shuffled_DML",
+  "W4_Lateral_Contact_Bleed", "SpatialCausal_v2_Buffered",
+  "W4_Lateral_Contact_Bleed", "Disk_State_NoBleedGuard",
+  "W6_Weak_Surrogate_Null", "SpatialCausal_v2_Buffered",
+  "W6_Weak_Surrogate_Null", "Ungated_Surrogate_DML"
+)
+missing_null_pairs <- anti_join(required_null_pairs, sim_sum, by = c("world", "method"))
+if (nrow(missing_null_pairs) > 0) {
+  stop("Missing world/method rows in the null-rate plot; inspect method labels.")
+}
+fpr_df <- bind_rows(
+  sim_sum |> filter(world == "W2_Sharp_Null_Homophily", method %in% c("SpatialCausal_v2_Buffered", "Unbuffered_Shuffled_DML")),
+  sim_sum |> filter(world == "W4_Lateral_Contact_Bleed", method %in% c("SpatialCausal_v2_Buffered", "Disk_State_NoBleedGuard")),
+  sim_sum |> filter(world == "W6_Weak_Surrogate_Null", method %in% c("SpatialCausal_v2_Buffered", "Ungated_Surrogate_DML"))
+) |>
+  mutate(pair_lbl = paste(world, "|", method),
+         retained_label = sprintf("eval %.0f%%", 100 * frac_evaluable))
+
+p_fpr <- ggplot(fpr_df, aes(x = 100 * positive_or_false_call_rate, y = fct_rev(pair_lbl), fill = grepl("SpatialCausal_v2", method))) +
+  geom_col(width = 0.62) +
+  geom_text(aes(label = retained_label), hjust = -0.05, size = 2.8) +
+  scale_x_continuous(limits = c(0, 120)) +
+  geom_vline(xintercept = 5, linetype = "dashed", color = RED) +
+  scale_fill_manual(values = c("FALSE" = ORANGE, "TRUE" = NAVY), labels = c("FALSE" = "Unbuffered / Disk / Ungated", "TRUE" = "SpatialCausal v2.1")) +
+  labs(title = "Null false calls and evaluability (alpha = 0.05)",
+       subtitle = "W6 SpatialCausal abstains on all replicates",
+       x = "Issued false calls / all replicates (%)", y = NULL, fill = NULL)
+
+p_rep <- ggplot(
+  sim_rep |> filter(evaluable, method %in% c("SpatialCausal_Buffered_CVRidge", "SpatialCausal_v2_Buffered", "Matched_Ridge_SameTarget", "ContactDrop_Restricted_Ring", "Naive_LR_Score")),
+  aes(x = method, y = est, fill = method)
+) +
+  geom_hline(aes(yintercept = true_tau), linetype = "dashed", color = RED) +
+  geom_boxplot(outlier.size = 0.7, alpha = 0.85) +
+  facet_wrap(~ world, scales = "free_y", ncol = 4) +
+  scale_fill_manual(values = c("SpatialCausal_Buffered_CVRidge" = NAVY, "SpatialCausal_v2_Buffered" = LBLUE, "Matched_Ridge_SameTarget" = TEAL,
+                               "ContactDrop_Restricted_Ring" = ORANGE, "Naive_LR_Score" = PURPLE)) +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank()) +
+  labs(title = "Replicate distributions vs. true tau (red dashed line)", x = NULL, y = "Estimated slope", fill = NULL)
+
+tagged((p_cov + p_fpr) / p_rep)
+```
+
+---
+
+# Factorial Interval Calibration, W5 Common-Scale Accounting & Spatial-Range Grid (`ED Fig. 3A–B`)
+
+```{r factorial-and-w5}
+show_tbl(
+  fac_cal |>
+    filter(world %in% c("W1_State_Positive", "W2_Sharp_Null_Homophily", "W4_Lateral_Contact_Bleed")) |>
+    mutate(across(c(bias, emp_sd, mean_se, se_to_sd_ratio, rmse), ~ round(., 4)),
+           cov_pct = round(100 * coverage_95, 1)) |>
+    select(world, split_strategy, nuisance_model, variance_estimator, block_size_um, bias, emp_sd, mean_se, se_to_sd_ratio, cov_pct),
+  "Factorial calibration audit across split geometry, nuisance regularization, and variance estimators (250 replicates)."
+)
+
+show_tbl(
+  w5_dec |>
+    mutate(across(where(is.numeric) & !matches("n_reps|mean_n"), ~ round(., 4)),
+           mean_n_receivers = round(mean_n_receivers, 1)),
+  "World 5 common-scale vs. within-subset-SD collider decomposition (separating selection collider bias from subset exposure-SD rescaling)."
+)
+
+show_tbl(
+  rng_grd |>
+    mutate(across(c(bias, emp_sd, mean_se, se_to_sd_ratio, rmse), ~ round(., 4)),
+           cov_pct = round(100 * coverage_95, 1),
+           call_pct = round(100 * positive_or_false_call_rate, 1)) |>
+    select(length_scale_um, true_tau, method, bias, emp_sd, mean_se, se_to_sd_ratio, cov_pct, call_pct),
+  "Locked spatial-correlation range grid l in {30, 60, 150, 300} um (200 replicates per setting)."
+)
+```
+
+---
+
+# Head-to-Head 240-Axis Native RNA CCC & 9-Axis Bleed Decoy Benchmarks (`Fig. 3C–D`)
+
+```{python ccc-240-check}
+ccc_240 = pd.read_csv(ANA_DIR / "p6_ccc_baselines/native_ccc_240axis_crossplatform_benchmark.csv")
+p3f_x = pd.read_csv(ANA_DIR / "ccc_baselines_inputs/p3f_tool_scores_xenium.csv")
+pvf_x = pd.read_csv(ANA_DIR / "ccc_baselines_inputs/pVf_survival_labels_xenium.csv")
+
+grade_counts = p3f_x["outcome_grade"].value_counts().to_dict()
+surv_counts = pvf_x[["protein_supported", "rna_supported", "null_passing"]].sum().to_dict()
+```
+
+```{r ccc-240-and-decoy, fig.height=4.8, fig.width=10}
+show_tbl(py$ccc_240 |> mutate(across(where(is.numeric) & !matches("n_shared"), ~ round(., 4))),
+         "Head-to-head comparison of RNA-only SpatialCausal against CellChat, COMMOT, LIANA+, and SpatialDM (240 shared L-R axes).")
+
+ccc_dec <- read_csv(file.path(ANA_DIR, "p6_ccc_baselines/signaling_vs_bleed_decoy_benchmark.csv"), show_col_types = FALSE)
+show_tbl(ccc_dec |> mutate(across(where(is.numeric) & !matches("n_eligible|pval"), ~ round(., 3))),
+         "Nine-axis Xenium RCC signaling-versus-bleed decoy comparison.")
+
+dec_long <- ccc_dec |>
+  select(axis_id, ground_truth_kind, disk_coexpr_abs_z, abundance_dml_abs_z, spatialcausal_state_abs_z) |>
+  pivot_longer(ends_with("_abs_z"), names_to = "Estimator", values_to = "Abs_Z") |>
+  mutate(
+    Estimator = recode(Estimator,
+      disk_coexpr_abs_z = "Disk co-expression",
+      abundance_dml_abs_z = "Abundance DML",
+      spatialcausal_state_abs_z = "SpatialCausal ring state"
+    ),
+    Abs_Z_cap = pmin(Abs_Z, 25)
+  )
+
+ggplot(dec_long, aes(x = Abs_Z_cap, y = fct_rev(factor(axis_id, levels = ccc_dec$axis_id)),
+                     color = Estimator, shape = ground_truth_kind)) +
+  geom_vline(xintercept = 3.0, linetype = "dashed", color = RED) +
+  geom_point(size = 2.8, position = position_dodge(width = 0.5)) +
+  scale_color_manual(values = c("Disk co-expression" = GRAY, "Abundance DML" = ORANGE, "SpatialCausal ring state" = NAVY)) +
+  labs(title = "9-axis signaling vs. bleed decoy panel (|z| capped at 25)", x = "Absolute z-statistic", y = NULL, color = NULL, shape = NULL)
+```
+
+---
+
+**Previous:** [02. Ring Identifiability & Buffered DML](02_ring_identifiability_and_buffered_dml.html) | **Next:** [04. Spatial CRISPR Calibration](04_spatial_crispr_calibration.html)

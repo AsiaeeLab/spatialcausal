@@ -1,0 +1,13 @@
+ablation_arm,outcome,dml_evaluable,dml_1sd_effect,dml_se,dml_pval,oof_R2_exp_on_H,aipw_evaluable,aipw_effect,aipw_retained_frac,aipw_abstain
+A1_Conflated_ClosedSimplex,HLA-DR_prot,True,-0.1175,0.1216,0.3406993798112431,0.8395,False,,0.1648,"positivity_violation:retained=0.165(n0=1583,n1=924),auc=0.9926"
+A1_Conflated_ClosedSimplex,PD-L1_prot,True,0.5586,0.1349,0.00021647402553720676,0.8395,False,,0.1648,"positivity_violation:retained=0.165(n0=1583,n1=924),auc=0.9926"
+A1_Conflated_ClosedSimplex,IDO-1_prot,True,0.5452,0.1778,0.0042317294449861565,0.8395,False,,0.1648,"positivity_violation:retained=0.165(n0=1583,n1=924),auc=0.9926"
+A1_Conflated_ClosedSimplex,NC_BLEED_CD8_prot,True,-0.0511,0.108,0.6389499672150724,0.8395,False,,0.1648,"positivity_violation:retained=0.165(n0=1583,n1=924),auc=0.9926"
+A2_Abundance_DisplacedStroma,HLA-DR_prot,True,0.0905,0.07,0.20466330902877902,0.3002,True,0.2381,0.8678,
+A2_Abundance_DisplacedStroma,PD-L1_prot,True,-0.1004,0.0746,0.18709957074031827,0.3002,True,-0.3617,0.8678,
+A2_Abundance_DisplacedStroma,IDO-1_prot,True,-0.0413,0.0477,0.39228921639660563,0.3002,True,-0.0716,0.8678,
+A2_Abundance_DisplacedStroma,NC_BLEED_CD8_prot,True,-0.0605,0.057,0.29542996831418966,0.3002,True,-0.2406,0.8678,
+A4_State_Ring_DonorBuffered_PRIMARY,HLA-DR_prot,True,-0.0634,0.062,0.31326601929555936,0.0776,True,-0.0959,0.923,
+A4_State_Ring_DonorBuffered_PRIMARY,PD-L1_prot,True,0.3042,0.0823,0.0007696918853974401,0.0776,True,0.6596,0.923,
+A4_State_Ring_DonorBuffered_PRIMARY,IDO-1_prot,True,0.2739,0.0916,0.0051658892979610325,0.0776,True,0.7375,0.923,
+A4_State_Ring_DonorBuffered_PRIMARY,NC_BLEED_CD8_prot,True,-0.0493,0.0546,0.3729405279530904,0.0776,True,-0.0936,0.923,

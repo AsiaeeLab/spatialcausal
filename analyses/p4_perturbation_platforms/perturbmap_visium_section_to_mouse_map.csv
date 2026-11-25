@@ -1,0 +1,5 @@
+section,gsm_accession,mouse_id,geo_sample_title,n_in_tissue_spots,n_tgfbr2_lesion_spots,n_kp_ctrl_lesion_spots,n_tgfbr2_islands,n_kp_ctrl_islands,n_pure_tgfbr2_perilesional_spots,n_pure_kp_ctrl_perilesional_spots,n_obs_dml_border_spots
+KP_1,GSM5808054,mouse_4,KP day28 mouse 4.1,1906,75,233,4,31,16,720,828
+KP_2,GSM5808055,mouse_4,KP day 28 mouse 4.3,1931,62,280,7,35,18,680,794
+KP_3,GSM5808056,mouse_5,KP day 28 mouse 5.1,1244,0,286,0,31,0,545,563
+KP_4,GSM5808057,mouse_7,KP day 28 mouse 7.2,2546,87,262,5,17,44,461,563

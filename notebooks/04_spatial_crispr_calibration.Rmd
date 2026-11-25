@@ -1,0 +1,261 @@
+---
+title: "04. Perturbation Evaluation Across Five Spatial CRISPR Cohorts"
+subtitle: "PerturbMulti three-split gating & delta-method SE propagation, Perturb-map paired mouse radial & 3-mouse Visium audits, and Stereo-seq / Perturb-DBiT eligibility"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+source("report_setup.R")
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr)
+  library(dplyr)
+  library(tidyr)
+  library(forcats)
+  library(ggplot2)
+  library(patchwork)
+  library(scales)
+  library(kableExtra)
+  library(jsonlite)
+})
+
+DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
+ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+
+NAVY   <- "#1B4F72"
+ORANGE <- "#E67E22"
+LBLUE  <- "#85C1E9"
+GRAY   <- "#7F8C8D"
+TEAL   <- "#009E73"
+RED    <- "#B22222"
+PURPLE <- "#66577A"
+
+theme_report <- function(base_size = 12) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 1),
+      axis.text        = element_text(size = base_size - 2, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      plot.tag         = element_text(face = "bold", size = base_size + 1)
+    )
+}
+theme_set(theme_report())
+
+tagged <- function(p) {
+  p + plot_annotation(tag_levels = "A", tag_suffix = ".") &
+    theme(plot.tag = element_text(face = "bold", size = 13))
+}
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python py-setup, include=FALSE}
+import json
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+ANA_DIR = Path(r.ANA_DIR)
+sys.path.insert(0, str(Path(r.REPORT_SUPPORT_DIR)))
+from report_helpers import gate_threshold_summary
+import numpy as np
+import pandas as pd
+```
+
+**Navigation:** [00. Index](00_index.html) | [01. Data Loading & QC](01_data_loading_and_qc.html) | [02. Ring Identifiability & Buffered DML](02_ring_identifiability_and_buffered_dml.html) | [03. Simulation & CCC Benchmarks](03_simulation_and_ccc_benchmarks.html) | **04. Spatial CRISPR Calibration** | [05. Human Carcinoma Cohorts](05_human_carcinoma_cohorts.html)
+
+---
+
+# Executive Summary
+
+This report audits five spatial CRISPR perturbation datasets with explicit eligibility denominators, first-stage uncertainty propagation, and animal-level replication accounting:
+
+1. **PerturbMulti (`79,048` singlets; `43,333` M6 evaluation hepatocytes):** Of `50` non-targeting guides, `15` meet pre-fit size eligibility, `0/15` pass the gate, and `0/210` control contrasts issue a call (`NA` conditional error; `0/53` technical blanks are size-eligible). Propagating first-stage $\mathrm{SE}(\hat{\Delta}_g)$ via exact independent product variance inflates passing-gene SEs by median `1.109x` (`1.069x` on strong hits), while gene-cluster bootstrap confirms lower prediction error than a zero predictor across all `112` passing-gene contrasts (`95% CI [-0.0156, -0.0023]`).
+
+2. **Perturb-map MICSSS (`8` mice, `2,192` lesions) & Visium (`GSE193460`, `4` sections from `3` official mice):** Radial host-ring `TotalT` (`CD4 + CD8`) profiles are computed directly from paired within-mouse totals on common non-missing lesions (`mouse_sem` and $t_7$ intervals), capturing positive cross-mouse covariance between CD4 and CD8 densities (`Cov = +0.459` at `1.1R`). Official GEO metadata map `KP_1` and `KP_2` to `mouse_4`, `KP_3` to `mouse_5` (`0` *Tgfbr2* islands), and `KP_4` to `mouse_7`, giving `2` focal mice in the experimental *Tgfbr2* contrast (`+0.970` and `+2.967 SD`) and `3` mice in the mouse-grouped observational DML slope (`+0.661 SD`, `SE = 0.119`, LOMO `[+0.464, +0.789]`).
+
+---
+
+# PerturbMulti Mouse Liver: Denominators, Gate Sweep & Delta-Method SE (`Fig. 4`)
+
+```{python pm-gate-audit}
+pm_gate = pd.read_csv(ANA_DIR / "p2_perturbmulti/all_barcodes_three_split_gate_audit.csv")
+pm_cal = pd.read_csv(ANA_DIR / "p2_perturbmulti/cohort_M6_guide_shift_calibration.csv")
+pm_gene_u = json.loads((ANA_DIR / "p2_perturbmulti/perturbmulti_gene_unit_uncertainty.json").read_text())
+
+passing_genes = pm_gate[pm_gate["passed_gate"]].sort_values("within_batch_gate_auc", ascending=False)
+pm_sweep = gate_threshold_summary(pm_gate, pm_cal)
+
+gene_boot_df = pd.DataFrame([
+    pm_gene_u["all_8_passing_genes"],
+    pm_gene_u["strong_hits_in_passing_genes"],
+])
+gene_boot_df["gene_cluster_boot_sign_ci95"] = gene_boot_df["gene_cluster_boot_sign_ci95"].apply(lambda x: f"[{x[0]:.3f}, {x[1]:.3f}]")
+gene_boot_df["gene_cluster_boot_rmse_diff_ci95"] = gene_boot_df["gene_cluster_boot_rmse_diff_ci95"].apply(lambda x: f"[{x[0]:.4f}, {x[1]:.4f}]")
+```
+
+```{r pm-gate-plots, fig.height=6.2, fig.width=10.5}
+pm_gate <- read_csv(file.path(ANA_DIR, "p2_perturbmulti/all_barcodes_three_split_gate_audit.csv"), show_col_types = FALSE)
+pm_cal  <- read_csv(file.path(ANA_DIR, "p2_perturbmulti/cohort_M6_guide_shift_calibration.csv"), show_col_types = FALSE)
+pm_sp   <- read_csv(file.path(ANA_DIR, "p2_perturbmulti/hep_to_kupffer_endo_spillover.csv"), show_col_types = FALSE)
+
+show_tbl(py$passing_genes |> select(identifier, n_train, n_gate, n_eval, within_batch_gate_auc, oos_shift_tstat, batch_confound_auc) |>
+           mutate(across(where(is.numeric) & !starts_with("n_"), ~ round(., 4))),
+         "Eight target knockouts passing the within-specimen run-residualized Gate (AUROC >= 0.58, t >= 3.0).")
+
+show_tbl(py$pm_sweep, "Explicit gate-threshold sweep (NTC_False_Calls_Passed_Pct is NA when 0 controls pass).")
+
+show_tbl(py$gene_boot_df, "Gene-unit cluster bootstrap uncertainty and first-stage delta-method SE inflation summary.")
+
+p_g1 <- ggplot(pm_gate |> filter(evaluable_at_gate),
+               aes(x = within_batch_gate_auc, y = oos_shift_tstat, color = kind, shape = passed_gate)) +
+  geom_vline(xintercept = 0.58, linetype = "dashed", color = NAVY) +
+  geom_hline(yintercept = 3.0, linetype = "dashed", color = NAVY) +
+  geom_point(size = 2.2, alpha = 0.85) +
+  scale_color_manual(values = c("target_gene" = TEAL, "control_guide" = ORANGE)) +
+  labs(title = "Three-split gate (157 targets + 15 eligible NTCs)", x = "Gate run-residualized AUROC", y = "Gate t-statistic", color = "Barcode", shape = "Passed")
+
+pm_strong <- pm_cal |> filter(kind == "target_gene", abs(theta_z) >= 3.5, passed_gate)
+p_g2 <- ggplot(pm_strong, aes(x = theta_crispr_eval, y = tau_shift_scaled)) +
+  geom_hline(yintercept = 0, linetype = "dotted", color = GRAY) +
+  geom_vline(xintercept = 0, linetype = "dotted", color = GRAY) +
+  geom_errorbar(aes(ymin = tau_shift_scaled - 1.96 * tau_se_delta_propagated,
+                    ymax = tau_shift_scaled + 1.96 * tau_se_delta_propagated), width = 0.0, color = NAVY, alpha = 0.65) +
+  geom_point(size = 2.6, color = NAVY) +
+  labs(title = sprintf("M6 strong gated hits (n = %d; %d/%d sign match; delta SE)",
+                       nrow(pm_strong), sum(sign(pm_strong$theta_crispr_eval) == sign(pm_strong$tau_shift_scaled)), nrow(pm_strong)),
+       x = "Experimental CRISPR effect", y = "Scaled shift DML (95% CI, delta SE)")
+
+tagged(p_g1 + p_g2)
+show_tbl(pm_sp |> mutate(across(where(is.numeric) & !starts_with("n_"), ~ round(., 4))),
+         "Hepatocyte-to-Kupffer/endothelial bystander spillover contrasts.")
+```
+
+---
+
+# In Vivo Perturb-map Lung Tumors: Paired Mouse Radial Totals & 3-Mouse Visium Audit (`Fig. 5`)
+
+```{r perturbmap-analysis, fig.height=7.4, fig.width=10.5}
+map_cl  <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_8mouse_clonal_and_exterior_ring.csv"), show_col_types = FALSE)
+map_rad <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_radial_core_to_exterior_profile.csv"), show_col_types = FALSE)
+map_sp  <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_inter_lesion_paracrine_spillover.csv"), show_col_types = FALSE)
+map_vis <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_visium_perilesional_calibration.csv"), show_col_types = FALSE)
+vis_sec <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_visium_section_to_mouse_map.csv"), show_col_types = FALSE)
+vis_mou <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_visium_mouse_level_audit.csv"), show_col_types = FALSE)
+
+show_tbl(vis_sec, "Official NCBI GEO GSE193460 section-to-mouse provenance map (4 sections from 3 mice; KP_3 has 0 Tgfbr2 islands).")
+show_tbl(vis_mou, "Mouse-level and section-level Visium experimental contrast and observational slope audit.")
+
+map_key <- map_cl |>
+  filter(knockout_gene %in% c("Socs1", "Tgfbr2", "B2m"),
+         outcome %in% c("ext_ring_CD8_density", "ext_ring_TotalT_density", "intratumoral_CD8_density",
+                        "intratumoral_TotalT_density", "ext_ring_CD11b_density")) |>
+  mutate(contrast_lbl = paste0(knockout_gene, " | ", outcome))
+
+p_cl <- ggplot(map_key, aes(x = theta_sd, y = fct_rev(contrast_lbl), color = knockout_gene)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = ci_low, xmax = ci_high), height = 0.25) +
+  geom_errorbarh(aes(xmin = lomo_min, xmax = lomo_max), height = 0.0, linewidth = 2.0, alpha = 0.45) +
+  geom_point(size = 2.6) +
+  scale_color_manual(values = c("Socs1" = TEAL, "Tgfbr2" = RED, "B2m" = NAVY)) +
+  labs(title = "Clonal & host-ring contrasts (95% CI + LOMO)", x = "Contrast vs. F8 control (SD)", y = NULL, color = NULL)
+
+rad_tot <- map_rad |>
+  filter(marker == "TotalT", gene %in% c("F8", "Tgfbr2", "Socs1", "B2m")) |>
+  mutate(win_num = as.numeric(radial_window))
+stopifnot(nrow(rad_tot) == 44)
+
+p_rad <- ggplot(rad_tot, aes(x = win_num, y = mouse_mean, color = gene, fill = gene)) +
+  geom_ribbon(aes(ymin = mouse_mean - mouse_sem, ymax = mouse_mean + mouse_sem), alpha = 0.16, color = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 1.8) +
+  geom_vline(xintercept = 1.0, linetype = "dashed", color = GRAY) +
+  scale_color_manual(values = c("F8" = GRAY, "Tgfbr2" = RED, "Socs1" = TEAL, "B2m" = NAVY)) +
+  scale_fill_manual(values = c("F8" = GRAY, "Tgfbr2" = RED, "Socs1" = TEAL, "B2m" = NAVY)) +
+  scale_x_continuous(breaks = c(0.2, 0.5, 0.8, 1.0, 1.1), labels = c("0.2R", "0.5R", "0.8R", "Edge", "1.1R")) +
+  labs(title = "Paired within-mouse CD4+ + CD8+ density (+/-1 mouse SEM)",
+       x = "Radial shell", y = "Host T density (per 10^4 px^2)", color = NULL, fill = NULL)
+
+sp_plot <- bind_rows(
+  map_sp |> filter(outcome %in% c("intratumoral_TotalT_density", "intratumoral_CD4_density")) |>
+    transmute(Label = paste0("MICSSS ", neighbor_sender_ko, " <=", boundary_radius_um, "um | ", gsub("intratumoral_|_density", "", outcome)),
+              Est = theta_hajek_sd, Lo = ci_low, Hi = ci_high, Kind = "MICSSS spillover"),
+  map_vis |> transmute(Label = "Visium Tgfbr2 perilesional (2 focal mice)", Est = exp_theta_hajek_sd,
+                       Lo = lomo_exp_min, Hi = lomo_exp_max, Kind = "Visium exp. (LOMO)"),
+  map_vis |> transmute(Label = "Visium mouse-grouped DML (3 mice; 4 sections)", Est = obs_dml_mouse_grouped_1sd_slope,
+                       Lo = lomo_obs_min, Hi = lomo_obs_max, Kind = "Visium DML (LOMO)")
+)
+
+p_sp <- ggplot(sp_plot, aes(x = Est, y = fct_rev(Label), color = Kind)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbarh(aes(xmin = Lo, xmax = Hi), height = 0.25) +
+  geom_point(size = 2.6) +
+  scale_color_manual(values = c("MICSSS spillover" = RED, "Visium exp. (LOMO)" = TEAL, "Visium DML (LOMO)" = NAVY)) +
+  labs(title = "MICSSS spillover (95% CI) & descriptive Visium contrasts (LOMO ranges)",
+       x = "Standardized contrast or slope", y = NULL, color = NULL)
+
+tagged((p_cl + p_rad) / p_sp)
+```
+
+---
+
+# Sequencing Spatial CRISPR Eligibility Audits (`Extended Data Fig. 1`)
+
+```{r dbit-stereoseq-audit, fig.height=4.8, fig.width=10}
+plat_cn <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/extended_data_platform_census.csv"), show_col_types = FALSE)
+dbit_au <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/extended_data_perturb_dbit_control_audit.csv"), show_col_types = FALSE)
+
+show_tbl(plat_cn, "Five-cohort spatial CRISPR provenance and eligibility census (Extended Data Fig. 1B).")
+
+db_long <- dbit_au |>
+  select(sg_file, n_spots_any_control_umi, n_spots_clean_single_control) |>
+  pivot_longer(-sg_file, names_to = "Metric", values_to = "Pixels") |>
+  mutate(Metric = recode(Metric,
+    n_spots_any_control_umi = "Any control sgRNA UMI",
+    n_spots_clean_single_control = "Clean single-control pixel (0 target UMI)"
+  ))
+
+ggplot(db_long, aes(x = reorder(sg_file, Pixels), y = Pixels + 0.5, fill = Metric)) +
+  geom_col(position = position_dodge(width = 0.7), width = 0.65) +
+  geom_hline(yintercept = 10.5, linetype = "dashed", color = RED) +
+  coord_flip() +
+  scale_y_log10() +
+  scale_fill_manual(values = c("Any control sgRNA UMI" = ORANGE, "Clean single-control pixel (0 target UMI)" = NAVY)) +
+  labs(title = "Perturb-DBiT (GSE319277): Control-pixel attrition across 14 files",
+       x = NULL, y = "Spatial pixel count (+0.5, log10 scale; floor = 10)", fill = NULL)
+```
+
+---
+
+**Previous:** [03. Simulation & CCC Benchmarks](03_simulation_and_ccc_benchmarks.html) | **Next:** [05. Human Carcinoma Cohorts](05_human_carcinoma_cohorts.html)

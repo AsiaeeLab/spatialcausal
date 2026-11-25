@@ -1,0 +1,15 @@
+sg_file,n_spots_with_sgRNA,n_control_guides_detected,control_guides_sample,n_spots_any_control_umi,n_spots_clean_single_control
+GSM9514746_sgCounts_Ep.Tu.1.txt.gz,13925,0,,0,0
+GSM9514747_sgCounts_Bru.LC.1.txt.gz,1203,5,sg76531_Non-Targeting-Control;sg76609_Non-Targeting-Control;sg76953_Non-Targeting-Control;sg77230_Non-Targeting-Control;sg77378_Non-Targeting-Control,6,0
+GSM9514748_sgCounts_Bru.LC.2.txt.gz,1317,2,sg77090_Non-Targeting-Control;sg77378_Non-Targeting-Control,5,0
+GSM9514749_sgCounts_Bru.LC.3.txt.gz,923,0,,0,0
+GSM9514752_sgCounts_Bru.LC.6_gexlib.txt.gz,1149,3,sg76679_Non-Targeting-Control;sg77270_Non-Targeting-Control;sg77333_Non-Targeting-Control,6,2
+GSM9514752_sgCounts_Bru.LC.6_grnalib.txt.gz,1149,3,sg76679_Non-Targeting-Control;sg77270_Non-Targeting-Control;sg77333_Non-Targeting-Control,6,2
+GSM9514753_sgCounts_mTSG.LV.2.txt.gz,587,2,Control_sg1;Control_sg3,5,3
+GSM9514754_sgCounts_mTSG.LV.3.txt.gz,1404,2,Control_sg1;Control_sg6,5,1
+GSM9514755_sgCounts_Bru.LC.7.txt.gz,1523,3,sg76953_Non-Targeting-Control;sg76969_Non-Targeting-Control;sg77230_Non-Targeting-Control,3,0
+GSM9514756_sgCounts_Bru.LC.8_gexlib.txt.gz,497,3,sg76591_Non-Targeting-Control;sg76787_Non-Targeting-Control;sg77023_Non-Targeting-Control,4,2
+GSM9514756_sgCounts_Bru.LC.8_grnalib.txt.gz,342,3,sg76661_Non-Targeting-Control;sg76787_Non-Targeting-Control;sg77023_Non-Targeting-Control,3,3
+GSM9514757_sgCounts_Brie.LU.1_1.txt.gz,4519,0,,0,0
+GSM9514757_sgCounts_Brie.LU.1_2.txt.gz,2280,0,,0,0
+GSM9514758_sgCounts_Bru.LC.1.33.3.txt.gz,1261,8,sg76469_Non-Targeting-Control;sg76559_Non-Targeting-Control;sg76566_Non-Targeting-Control;sg76589_Non-Targeting-Control;sg76592_Non-Targeting-Control;sg77034_Non-Targeting-Control,32,8

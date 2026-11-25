@@ -1,0 +1,325 @@
+---
+title: "02. Ring Identifiability, Closed-Simplex Decomposition & Buffered Cross-Fitting"
+subtitle: "Mathematical assumptions and live Python execution of the spatialcausal v2.1 package"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+source("report_setup.R")
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr)
+  library(dplyr)
+  library(ggplot2)
+  library(patchwork)
+  library(scales)
+  library(kableExtra)
+})
+
+DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = "package")
+PKG_DIR <- file.path(DEPOSIT_ROOT, "package")
+
+NAVY   <- "#1B4F72"
+ORANGE <- "#E67E22"
+LBLUE  <- "#85C1E9"
+GRAY   <- "#7F8C8D"
+TEAL   <- "#009E73"
+RED    <- "#B22222"
+
+theme_report <- function(base_size = 12) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 1),
+      axis.text        = element_text(size = base_size - 2, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      plot.tag         = element_text(face = "bold", size = base_size + 1)
+    )
+}
+theme_set(theme_report())
+
+tagged <- function(p) {
+  p + plot_annotation(tag_levels = "A", tag_suffix = ".") &
+    theme(plot.tag = element_text(face = "bold", size = 13))
+}
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python py-setup, include=FALSE}
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+sys.path.insert(0, str(Path(r.REPORT_SUPPORT_DIR)))
+PKG_DIR = Path(r.PKG_DIR)
+if str(PKG_DIR) not in sys.path:
+    sys.path.insert(0, str(PKG_DIR))
+
+import numpy as np
+import pandas as pd
+```
+
+**Navigation:** [00. Index](00_index.html) | [01. Data Loading & QC](01_data_loading_and_qc.html) | **02. Ring Identifiability & Buffered DML** | [03. Simulation & CCC Benchmarks](03_simulation_and_ccc_benchmarks.html) | [04. Spatial CRISPR Calibration](04_spatial_crispr_calibration.html) | [05. Human Carcinoma Cohorts](05_human_carcinoma_cohorts.html)
+
+---
+
+# Executive Summary
+
+This report presents the mathematical formulation of SpatialCausal v2.1 alongside live execution of the bundled `spatialcausal` Python package. It demonstrates:
+
+1. Exact closed-simplex ring closure ($\sum_k \pi_{i,k} = 1$) and two-dimensional interleaved buffered cross-fitting (`interleaved_2d`) with hard physical purge moats exceeding $2r_{\mathrm{out}} + r_{\mathrm{buf}} = 200\,\mu\text{m}$.
+
+2. Both small-sample size-floor refusal AND large-sample (`n = 2,000`) collinearity/propensity-overlap refusal (`AUROC >= 0.985` or `< 25%` trimmed retention) in `fit_trimmed_quantile_aipw()`.
+
+3. Simultaneous joint estimation of state, displaced-reference abundance, and interaction partial slopes (`fit_joint_abundance_and_state`), matched `RidgeCV` comparison (`nuisance_method="matched_ridge"`), degree-standardized Hájek spillover (`fit_degree_standardized_spillover`), and balanced batch-orthogonal three-split surrogate gating (`batch_confound_auc = 0.500`).
+
+---
+
+# Mathematical Derivation of `SpatialCausal`
+
+## Concentric Ring Decomposition & Closed-Simplex Constraints (Proposition 1)
+
+Every receiver cell $i$ on target lineage $r$ has two disjoint neighborhood zones within its specimen $m(i)$:
+
+- **Inner proximity zone:** $\mathcal{C}_i = \{j \neq i : m(j)=m(i),\; \|\mathbf{x}_j - \mathbf{x}_i\|_2 \le r_{\mathrm{in}}\}$ ($r_{\mathrm{in}} = 15\,\mu\text{m}$), capturing immediate apposition, segmentation boundary dilation, and axial FFPE overlap.
+
+- **Outer ring:** $\mathcal{R}_i = \{j : m(j)=m(i),\; r_{\mathrm{in}} < \|\mathbf{x}_j - \mathbf{x}_i\|_2 \le r_{\mathrm{out}}\}$ ($r_{\mathrm{out}} = 75\,\mu\text{m}$), over which lineage proportions $\bm{\pi}_i = (\pi_{i,1}, \dots, \pi_{i,K})^\top \in \Delta^{K-1}$ sum to `1`.
+
+Under Proposition 1:
+
+1. **Simplex constraint:** Changing $\pi_{i,s} \mapsto \pi_{i,s} + \delta$ ($\delta \neq 0$) while holding all remaining proportions fixed yields component sum $1 + \delta \neq 1$ and leaves $\Delta^{K-1}$, whereas exchanging $\delta_i = \min(\delta, \pi_{i,k_0})$ against a named displaced reference lineage $k_0 \neq s$ preserves simplex membership.
+
+2. **Product-exposure concentration:** Under $\tilde{S}_i = \mu_0(\mathbf{H}_i) + \xi_i$ with $0 < c_0 \le \mu_0(\mathbf{H}_i) \le C_0 < \infty$ and $\mathrm{Var}(\xi_i \mid \mathbf{H}_i) = \sigma_\xi^2 / n_{i,s}^{\mathrm{ring}}$, the product exposure $E_i = \pi_{i,s}\tilde{S}_i$ satisfies $\mathbb{P}(E_i \ge q \mid \mathbf{H}_i) \to 0$ along eligible configurations with $\pi_{i,s} \downarrow 0$.
+
+3. **Policy support and partial slopes:** Identification of $\tau_{\mathrm{state}}(\Delta)$ and $\tau_{\mathrm{abund}}(\delta; k_0)$ requires consistency, conditional exchangeability, and absolute continuity of the shifted law ($Q_S^\Delta \ll P_{S,H}$ and $Q_\pi^\delta \ll P_{P,H^-}$), noting that clipping $\delta_i = \min(\delta, \pi_{i,k_0})$ can create a boundary atom when $\pi_{i,k_0} < \delta$. In the joint partially linear model $m(S_i, P_i, \mathbf{H}_i^-) = \beta_{\mathrm{state}}A_{1,i} + \beta_{\mathrm{abund}}A_{2,i} + \beta_{\mathrm{int}}A_{1,i}A_{2,i} + g(\mathbf{H}_i^-)$, holding composition fixed gives $m(S_i+\Delta, P_i, \mathbf{H}_i^-) - m(S_i, P_i, \mathbf{H}_i^-) = (\Delta / s_S)\{\beta_{\mathrm{state}} + \beta_{\mathrm{int}}A_{2,i}\}$.
+
+## Contact Trade-Off (Corollary 1) & Receiver-Wise Gaussian Equivalence (Proposition 2)
+
+- **Corollary 1:** Conditioning on $(N_{i,s}^{\mathrm{contact}}, S_i^{\mathrm{contact}})$ blocks exogenous contact contamination (`World 4`), whereas conditioning on or filtering by post-signaling contact recruitment $R_i^{\mathrm{contact}} = 0$ opens a selection collider path $S_i \to R_i^{\mathrm{contact}} \leftarrow I_i \to Y_i$ (`World 5`). Comparing contact-adjusted, contact-omitted, and zero-contact specifications on a common exposure SD evaluates sensitivity to both mechanisms.
+
+- **Proposition 2:** Under a zero-mean stationary Gaussian random field $U(\mathbf{x})$ with covariance $K_U(d) = \sigma_U^2 \exp(-d^2/(2\ell_U^2))$ at $\ell_U \in [r_{\mathrm{in}}, r_{\mathrm{out}}]$, for each fixed receiver and geometry there exists $\beta_i = c_i/v_i \neq 0$ reproducing the exact conditional bivariate Gaussian distribution of $(S_i^{\mathrm{ring}}, Y_i)$ under zero signaling.
+
+---
+
+# Live Execution of `spatialcausal` v2.1 in Python
+
+## Concentric ring geometry and 2D interleaved buffered spatial folds
+
+```{python live-ring-and-cv}
+from spatialcausal import (
+    build_buffered_spatial_cv,
+    build_neighborhood_decomposition,
+    fit_joint_abundance_and_state,
+    fit_sender_state_shift,
+    fit_trimmed_quantile_aipw,
+    fit_and_gate_surrogate,
+    fit_degree_standardized_spillover,
+)
+
+rng = np.random.default_rng(2026)
+n_cells = 1800
+xy_demo = rng.uniform(0, 3200, size=(n_cells, 2))
+sid_demo = np.repeat("demo_specimen", n_cells)
+types_demo = rng.choice(["tumor", "CD8_T", "endothelial", "macrophage"], size=n_cells, p=[0.45, 0.25, 0.15, 0.15])
+z_sender = rng.normal(0.0, 1.0, size=n_cells)
+rec_mask = types_demo == "tumor"
+
+decomp = build_neighborhood_decomposition(
+    xy_demo, sid_demo, types_demo, z_sender, rec_mask,
+    sender_type="CD8_T", type_order=["tumor", "CD8_T", "endothelial", "macrophage"],
+    r_inner_um=15.0, r_outer_um=75.0,
+)
+elig = (decomp.n_ring_total >= 4) & (decomp.n_ring_sender >= 1) & np.isfinite(decomp.ring_sender_state)
+cov_demo = rng.normal(0.0, 1.0, size=(len(decomp.receiver_idx), 2))
+y_demo = 0.30 * decomp.ring_sender_state + 0.20 * cov_demo[:, 0] + rng.normal(0.0, 0.6, size=len(decomp.receiver_idx))
+
+cv_plan = build_buffered_spatial_cv(
+    decomp.xy_um[elig], decomp.sample_id[elig],
+    max_exposure_radius_um=75.0, extra_buffer_um=50.0, block_size_um=500.0, n_splits=4,
+)
+
+fold_stats = pd.DataFrame([
+    {
+        "Fold": f.fold_id,
+        "Mode": cv_plan.mode,
+        "Train_N": len(f.train_idx),
+        "Test_N": len(f.test_idx),
+        "Purged_N": f.purged_count,
+        "Min_Train_Test_Dist_um": round(f.min_train_test_dist_um, 2),
+    }
+    for f in cv_plan.folds
+])
+
+elig_xy = decomp.xy_um[elig]
+f0 = cv_plan.folds[0]
+role = np.repeat("Purged (<=200 um buffer)", len(elig_xy))
+role[f0.train_idx] = "Train"
+role[f0.test_idx] = "Test (Fold 0)"
+fold0_df = pd.DataFrame({"x_um": elig_xy[:, 0], "y_um": elig_xy[:, 1], "Role": role})
+
+pi_raw5 = decomp.ring_composition[elig][:5]
+pi_sample = pd.DataFrame(
+    np.round(pi_raw5, 3),
+    columns=["pi_tumor", "pi_CD8_T", "pi_endothelial", "pi_macrophage"],
+)
+pi_sample["row_sum"] = np.round(pi_raw5.sum(axis=1), 6)
+pi_sample["ring_sender_state"] = np.round(decomp.ring_sender_state[elig][:5], 3)
+```
+
+```{r show-fold-geometry, fig.height=5.2, fig.width=10}
+show_tbl(py$fold_stats, "2D interleaved buffered spatial cross-fitting diagnostics across 4 folds (r_out = 75 um, purge moat = 200 um).")
+show_tbl(py$pi_sample, "Closed-simplex ring composition vectors and conditional sender states for five eligible receivers.")
+
+p_cv <- ggplot(py$fold0_df, aes(x = x_um, y = y_um, color = Role)) +
+  geom_point(size = 1.8, alpha = 0.85) +
+  scale_color_manual(values = c("Train" = LBLUE, "Test (Fold 0)" = NAVY, "Purged (<=200 um buffer)" = RED)) +
+  coord_equal() +
+  labs(title = "Fold 0 2D interleaved split (min sep > 200 um)", x = "x (um)", y = "y (um)", color = NULL)
+
+p_pi <- ggplot(data.frame(pi_cd8 = py$decomp$ring_composition[py$elig, 2],
+                          state = py$decomp$ring_sender_state[py$elig]),
+               aes(x = pi_cd8, y = state)) +
+  geom_point(alpha = 0.45, color = NAVY, size = 1.5) +
+  labs(title = "Ring CD8 fraction vs. conditional state", x = expression(pi[CD8]), y = expression(S^{ring}))
+
+tagged(p_cv + p_pi)
+```
+
+## Live verification of size refusal, large-sample overlap refusal, joint DML, and balanced surrogate gating
+
+```{python live-gates-and-tests}
+from report_helpers import balanced_binary_labels
+
+# 1a. Small-sample size-floor refusal
+pi_el = decomp.ring_composition[elig]
+assert np.allclose(pi_el[:, 1], 1.0 - pi_el[:, [0, 2, 3]].sum(axis=1))
+aipw_size_refused = fit_trimmed_quantile_aipw(
+    pi_el[:, 1], y_demo[elig], np.column_stack([cov_demo[elig], pi_el[:, [0, 2, 3]]]),
+    decomp.xy_um[elig], decomp.sample_id[elig], max_exposure_radius_um=75.0, nuisance_method="ridge",
+)
+
+# 1b. Large-sample (n = 2,000) propensity-overlap refusal (clears min_trimmed_per_arm=200 and R^2<0.95, refuses on overlap!)
+xy_lg = rng.uniform(0, 4500, size=(2000, 2))
+sid_lg = np.repeat("large_demo", 2000)
+X_lg = rng.normal(size=(2000, 3))
+exp_lg = np.tanh(3.2 * X_lg[:, 0]) + rng.normal(0, 0.14, size=2000)
+y_lg = 0.4 * X_lg[:, 0] + rng.normal(0, 0.5, size=2000)
+aipw_overlap_refused = fit_trimmed_quantile_aipw(
+    exp_lg, y_lg, X_lg, xy_lg, sid_lg, max_exposure_radius_um=75.0, nuisance_method="ridge",
+)
+assert not aipw_overlap_refused.evaluable and "positivity_violation" in str(aipw_overlap_refused.abstained_reason)
+
+# 2. Joint abundance + state decomposition (SpatialCausal v2.1 vs Matched RidgeCV)
+joint_fit = fit_joint_abundance_and_state(
+    decomp, y_demo, cov_demo, displaced_reference="endothelial",
+    min_ring_total=4, min_ring_senders=1, include_contact_controls=True,
+    nuisance_method="hgbt", extra_buffer_um=50.0, block_size_um=500.0, n_splits=4,
+)
+joint_ridge = fit_joint_abundance_and_state(
+    decomp, y_demo, cov_demo, displaced_reference="endothelial",
+    min_ring_total=4, min_ring_senders=1, include_contact_controls=True,
+    nuisance_method="matched_ridge", extra_buffer_um=50.0, block_size_um=500.0, n_splits=4,
+)
+
+# 3. Degree-standardized sharp-null spillover
+n_sp = 600
+blk_sp = np.repeat(["B1", "B2", "B3", "B4"], n_sp // 4)
+n_units = 120
+unit_blk = np.repeat(["B1", "B2", "B3", "B4"], n_units // 4)
+unit_treat = np.tile([1, 0], n_units // 2)
+sender_to_rec, deg_t, deg_c = [], np.zeros(n_sp, dtype=int), np.zeros(n_sp, dtype=int)
+for u_i in range(n_units):
+    b_idx = np.where(blk_sp == unit_blk[u_i])[0]
+    recs = rng.choice(b_idx, size=int(rng.integers(4, 10)), replace=False)
+    sender_to_rec.append(recs)
+    if unit_treat[u_i] == 1:
+        deg_t[recs] += 1
+    else:
+        deg_c[recs] += 1
+m_sp = deg_t + deg_c
+y_sp = 0.45 * m_sp + 0.55 * (blk_sp == "B1").astype(float) + rng.normal(0, 0.5, size=n_sp)
+spill_res = fit_degree_standardized_spillover(
+    y_sp, deg_t, deg_c, np.zeros(n_sp, dtype=int), rng.normal(size=(n_sp, 2)), blk_sp, np.repeat("S1", n_sp),
+    sender_to_receivers=sender_to_rec, unit_is_treated=unit_treat, unit_block_id=unit_blk,
+    max_sender_degree_stratum=3, n_permutations=200, seed=42,
+)
+
+# 4. Batch-confounded blank rejection vs genuinely batch-orthogonal positive surrogate (`batch_confound_auc = 0.500`)
+n_tr, n_ga = 240, 240
+X_tr = rng.normal(size=(n_tr, 12))
+y_tr = np.array([1] * 40 + [0] * 200)
+batch_ga = np.array(["run1"] * 120 + ["run2"] * 120)
+y_ga_blank = np.where(batch_ga == "run1", rng.binomial(1, 0.45, n_ga), rng.binomial(1, 0.05, n_ga))
+X_ga_blank = rng.normal(size=(n_ga, 12)) + np.where(batch_ga == "run1", 1.2, -1.2)[:, None]
+blank_gate = fit_and_gate_surrogate(
+    X_tr, y_tr, X_ga_blank, y_ga_blank, batch_ga,
+    perturbation_name="Blank-demo", is_blank_or_control=True,
+)
+
+X_tr_sig = X_tr.copy()
+X_tr_sig[:40, :3] += 1.6
+y_ga_sig = balanced_binary_labels(batch_ga, positives_per_batch=20, rng=rng)
+X_ga_sig = rng.normal(size=(n_ga, 12))
+X_ga_sig[y_ga_sig == 1, :3] += 1.6
+assert all(y_ga_sig[batch_ga == b].sum() == 20 for b in np.unique(batch_ga))
+sig_gate = fit_and_gate_surrogate(
+    X_tr_sig, y_tr, X_ga_sig, y_ga_sig, batch_ga,
+    perturbation_name="Target-demo", is_blank_or_control=False,
+)
+
+live_checks = pd.DataFrame([
+    {"Check": "Small-sample size-floor AIPW refusal", "Metric": f"n_elig={int(elig.sum())}",
+     "Expected_Outcome": not aipw_size_refused.evaluable, "Details": str(aipw_size_refused.abstained_reason)},
+    {"Check": "Large-sample (n=2,000) overlap AIPW refusal", "Metric": f"retained={aipw_overlap_refused.retained_fraction:.3f}, AUC={aipw_overlap_refused.propensity_auc:.3f}",
+     "Expected_Outcome": not aipw_overlap_refused.evaluable, "Details": str(aipw_overlap_refused.abstained_reason)},
+    {"Check": "Joint ring state slope (SpatialCausal v2.1)", "Metric": f"{joint_fit.beta_state_1sd:+.4f} (SE {joint_fit.se_state_1sd:.4f})",
+     "Expected_Outcome": joint_fit.evaluable, "Details": f"Matched RidgeCV={joint_ridge.beta_state_1sd:+.4f} (SE {joint_ridge.se_state_1sd:.4f})"},
+    {"Check": "Joint displaced-endo abundance (true = 0)", "Metric": f"{joint_fit.beta_abundance_1sd:+.4f} (SE {joint_fit.se_abundance_1sd:.4f})",
+     "Expected_Outcome": joint_fit.evaluable, "Details": f"P={joint_fit.pval_abundance:.3f}"},
+    {"Check": "Degree-standardized sharp-null spillover", "Metric": f"{spill_res.theta_standardized:+.4f} (SE {spill_res.se_cluster:.4f})",
+     "Expected_Outcome": spill_res.evaluable, "Details": f"RI P={spill_res.ri_pval:.3f} (200 perms)"},
+    {"Check": "Batch-confounded Blank gate rejection", "Metric": f"AUC={blank_gate.oos_auc:.3f}, t={blank_gate.oos_shift_tstat:.2f}",
+     "Expected_Outcome": not blank_gate.passed_gate, "Details": f"batch_AUC={blank_gate.batch_confound_auc:.3f}; {blank_gate.gate_reason}"},
+    {"Check": "Batch-balanced positive surrogate gate pass", "Metric": f"AUC={sig_gate.oos_auc:.3f}, t={sig_gate.oos_shift_tstat:.2f}",
+     "Expected_Outcome": sig_gate.passed_gate, "Details": f"batch_AUC={sig_gate.batch_confound_auc:.3f}; {sig_gate.gate_reason}"},
+])
+```
+
+```{r show-live-checks}
+show_tbl(py$live_checks, "Live interface checks executed against the bundled spatialcausal v2.1 package (250-replicate calibration is evaluated in Report 03).")
+```
+
+---
+
+**Previous:** [01. Data Loading & QC](01_data_loading_and_qc.html) | **Next:** [03. Simulation & CCC Benchmarks](03_simulation_and_ccc_benchmarks.html)

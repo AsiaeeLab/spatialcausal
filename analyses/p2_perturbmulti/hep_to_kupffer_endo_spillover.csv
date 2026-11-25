@@ -1,0 +1,9 @@
+hep_sender_ko,receiver_type,n_rec_ko,n_rec_ctrl,n_senders_ko,n_senders_ctrl,theta_standardized,se_cluster,ri_pval
+Lgr4,Kuppfer,245,705,187,657,-0.0967,0.0502,0.501
+Acvr1,Kuppfer,148,705,148,658,-0.0016,0.0911,0.9122
+Tap1,Kuppfer,115,705,123,665,-0.1268,0.0649,0.3593
+Tapbp,Kuppfer,128,705,123,662,0.081,0.0672,0.3473
+Lgr4,Endo,230,510,208,523,-0.0178,0.0377,0.2156
+Acvr1,Endo,118,510,123,522,-0.0114,0.054,0.3792
+Tap1,Endo,95,510,107,522,0.0292,0.0729,0.1377
+Tapbp,Endo,80,510,96,524,-0.0133,0.0615,0.5549
