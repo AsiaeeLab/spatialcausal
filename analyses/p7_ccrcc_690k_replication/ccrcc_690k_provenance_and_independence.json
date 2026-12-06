@@ -26,7 +26,8 @@
     "region_area_um2": 114121391.10624999,
     "rna_targets": "377 predesigned (hMulti_v1) + 100 custom (hKidney_100g) = 477 RNA",
     "protein_targets": 27,
-    "donor_independence_verified": true,
+    "patient_identifiers_available": false,
+    "distinct_experiment_uuids": true,
     "sha256_matrix_h5": "5a0db6e75999b9aeb8d797c717a4af24d69826675bf5f93f6268d72c92b64bc9",
     "sha256_cells_parquet": "fd77da58ec457b2e9b9eaf5f9b5ae00a79e1e996e3fafb234f28849224079b94",
     "sha256_cell_groups_csv": "2c0b943339e0c7c1b2eae7f42321141b8039e7d71d604ca7d05c4cd0c572c5b4"

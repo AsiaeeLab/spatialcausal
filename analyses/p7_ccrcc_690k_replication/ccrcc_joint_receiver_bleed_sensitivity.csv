@@ -1,0 +1,2 @@
+sender_score,receiver_adjustment,outcome,n,clusters,beta,se,p
+RNA_only,CD8A/CD3E/CD45,HLA-DR_prot,35187,206,0.21991114243143287,0.04309344588295168,7.600247895316174e-07

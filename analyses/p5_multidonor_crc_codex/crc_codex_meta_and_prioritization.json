@@ -1,41 +1,57 @@
 {
   "HLA-DR_prot_state": {
     "k_patients": 23,
-    "fe_mean": -0.0609,
+    "fe_mean": -0.061,
     "re_mean": 0.0178,
     "re_se": 0.0472,
     "re_ci_low": -0.0748,
     "re_ci_high": 0.1104,
-    "re_pval": 0.7061500670900958,
-    "Q_stat": 529.15,
+    "re_pval": 0.70615188987909,
+    "Q_stat": 529.63,
     "I2_pct": 95.8,
-    "tau2": 0.04329,
+    "tau2": 0.04328,
     "frac_patients_positive": 0.5217,
     "sign_test_binom_pval": 1.0
   },
   "HLA-DR_prot_abundance": {
     "k_patients": 23,
-    "fe_mean": -0.0189,
+    "fe_mean": -0.0188,
     "re_mean": 0.006,
     "re_se": 0.0375,
     "re_ci_low": -0.0675,
     "re_ci_high": 0.0795,
-    "re_pval": 0.8735655405568624,
-    "Q_stat": 339.37,
+    "re_pval": 0.8735961032228223,
+    "Q_stat": 340.28,
     "I2_pct": 93.5,
-    "tau2": 0.02419
+    "tau2": 0.02417
+  },
+  "HLA-DR_prot_state_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.017811618418425292,
+    "hksj_se": 0.0624641182857192,
+    "hksj_ci_low": -0.11173103420469843,
+    "hksj_ci_high": 0.14735427104154902,
+    "hksj_t_pval": 0.778196762441818
+  },
+  "HLA-DR_prot_abundance_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.005965153806502392,
+    "hksj_se": 0.04398534295662327,
+    "hksj_ci_low": -0.08525486433376016,
+    "hksj_ci_high": 0.09718517194676494,
+    "hksj_t_pval": 0.8933574251401736
   },
   "PD-L1_prot_state": {
     "k_patients": 23,
     "fe_mean": -0.0238,
-    "re_mean": 0.0577,
+    "re_mean": 0.0578,
     "re_se": 0.0311,
-    "re_ci_low": -0.0032,
-    "re_ci_high": 0.1187,
-    "re_pval": 0.06347016507063895,
-    "Q_stat": 489.63,
+    "re_ci_low": -0.0033,
+    "re_ci_high": 0.1188,
+    "re_pval": 0.0635893847978524,
+    "Q_stat": 489.42,
     "I2_pct": 95.5,
-    "tau2": 0.0173,
+    "tau2": 0.01733,
     "frac_patients_positive": 0.4783,
     "sign_test_binom_pval": 1.0
   },
@@ -46,10 +62,26 @@
     "re_se": 0.0346,
     "re_ci_low": -0.0619,
     "re_ci_high": 0.0736,
-    "re_pval": 0.8661769121319887,
-    "Q_stat": 456.58,
+    "re_pval": 0.8663177829035242,
+    "Q_stat": 456.11,
     "I2_pct": 95.2,
     "tau2": 0.02048
+  },
+  "PD-L1_prot_state_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.05775874549972346,
+    "hksj_se": 0.05077912457512486,
+    "hksj_ci_low": -0.047550713368370884,
+    "hksj_ci_high": 0.1630682043678178,
+    "hksj_t_pval": 0.26758704540932976
+  },
+  "PD-L1_prot_abundance_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.005817720600047318,
+    "hksj_se": 0.059862001564327,
+    "hksj_ci_low": -0.11832847223503845,
+    "hksj_ci_high": 0.12996391343513308,
+    "hksj_t_pval": 0.9234590141850711
   },
   "IDO-1_prot_state": {
     "k_patients": 23,
@@ -58,36 +90,52 @@
     "re_se": 0.0302,
     "re_ci_low": 0.1174,
     "re_ci_high": 0.2356,
-    "re_pval": 4.7954548476622944e-09,
-    "Q_stat": 249.47,
+    "re_pval": 4.826056743169833e-09,
+    "Q_stat": 249.54,
     "I2_pct": 91.2,
-    "tau2": 0.01679,
+    "tau2": 0.0168,
     "frac_patients_positive": 0.913,
     "sign_test_binom_pval": 6.604194641113281e-05
   },
   "IDO-1_prot_abundance": {
     "k_patients": 23,
-    "fe_mean": 0.0074,
-    "re_mean": 0.0317,
-    "re_se": 0.0464,
+    "fe_mean": 0.0076,
+    "re_mean": 0.0318,
+    "re_se": 0.0465,
     "re_ci_low": -0.0593,
     "re_ci_high": 0.1228,
-    "re_pval": 0.4941888819747249,
-    "Q_stat": 476.28,
+    "re_pval": 0.49434933808261927,
+    "Q_stat": 477.2,
     "I2_pct": 95.4,
-    "tau2": 0.04362
+    "tau2": 0.04368
+  },
+  "IDO-1_prot_state_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.17651973207648136,
+    "hksj_se": 0.03642645437522825,
+    "hksj_ci_low": 0.10097588938846114,
+    "hksj_ci_high": 0.2520635747645016,
+    "hksj_t_pval": 7.656059193239561e-05
+  },
+  "IDO-1_prot_abundance_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.031753271937616255,
+    "hksj_se": 0.04108719926786415,
+    "hksj_ci_low": -0.05345636405961276,
+    "hksj_ci_high": 0.11696290793484526,
+    "hksj_t_pval": 0.44784922544958217
   },
   "NC_BLEED_CD8_prot_state": {
     "k_patients": 23,
-    "fe_mean": 0.0024,
+    "fe_mean": 0.0026,
     "re_mean": 0.0305,
     "re_se": 0.0545,
     "re_ci_low": -0.0764,
     "re_ci_high": 0.1373,
-    "re_pval": 0.5761674076095675,
-    "Q_stat": 786.38,
+    "re_pval": 0.5760755588717276,
+    "Q_stat": 785.51,
     "I2_pct": 97.2,
-    "tau2": 0.06253,
+    "tau2": 0.06251,
     "frac_patients_positive": 0.6087,
     "sign_test_binom_pval": 0.4048728942871094
   },
@@ -97,36 +145,35 @@
     "re_mean": 0.075,
     "re_se": 0.0369,
     "re_ci_low": 0.0027,
-    "re_ci_high": 0.1473,
-    "re_pval": 0.04201394460237579,
+    "re_ci_high": 0.1472,
+    "re_pval": 0.04200346657970868,
     "Q_stat": 291.76,
     "I2_pct": 92.5,
     "tau2": 0.02377
   },
-  "cross_patient_core_prioritization": {
-    "n_evaluable_cores": 120,
-    "n_cross_patient_abundance_matched_pairs": 681,
-    "frac_higher_state_higher_hladr": 0.6094,
-    "frac_higher_state_higher_ifng_triad": 0.8385,
-    "spearman_state_ifng_triad": 0.5871,
-    "spearman_abundance_ifng_triad": -0.2426,
-    "elapsed_sec": 141.0
-  },
-  "IDO-1_prot_state_hksj_sensitivity": {
+  "NC_BLEED_CD8_prot_state_hksj_sensitivity": {
     "k_donors": 23,
-    "re_mean": 0.1765,
-    "hksj_se": 0.0364,
-    "hksj_ci_low": 0.101,
-    "hksj_ci_high": 0.2521,
-    "hksj_t_pval": 7.648441184388686e-05
+    "re_mean": 0.03048183220030543,
+    "hksj_se": 0.06750127352983287,
+    "hksj_ci_low": -0.10950724102243714,
+    "hksj_ci_high": 0.170470905423048,
+    "hksj_t_pval": 0.6559960404249585
+  },
+  "NC_BLEED_CD8_prot_abundance_hksj_sensitivity": {
+    "k_donors": 23,
+    "re_mean": 0.07497545812428792,
+    "hksj_se": 0.05058618502043564,
+    "hksj_ci_low": -0.029933868597603053,
+    "hksj_ci_high": 0.1798847848461789,
+    "hksj_t_pval": 0.15248812149490062
   },
   "IDO-1_prot_state_common_pooled_sd_hksj": {
     "k_donors": 23,
-    "re_mean": 0.3659,
-    "hksj_se": 0.088,
-    "hksj_ci_low": 0.1834,
-    "hksj_ci_high": 0.5484,
-    "hksj_t_pval": 0.00041058429136549225
+    "re_mean": 0.3659218706749062,
+    "hksj_se": 0.08802186076720071,
+    "hksj_ci_low": 0.18337570424301164,
+    "hksj_ci_high": 0.5484680371068008,
+    "hksj_t_pval": 0.00041102476301444136
   },
   "non_evaluable_12_donors_summary": {
     "n_non_evaluable_donors": 12,
@@ -134,11 +181,19 @@
       "CLR": 8,
       "DII": 4
     },
-    "n_below_35_eligible_receivers": 0,
-    "n_insufficient_within_donor_blocks_after_purge": 12,
-    "median_ring_eligible_receivers_non_evaluable": 228.5,
-    "median_ring_eligible_receivers_evaluable": 684.0,
-    "total_ring_eligible_receivers_non_evaluable": 3567,
-    "note": "All 35 donors (including all 12 individually non-evaluable donors with 76..690 eligible cells; total 3,567 eligible receivers across those 12 donors) ARE included in the primary 35-donor pooled donor-clustered joint decomposition (N = 22,824)."
+    "reasons": {
+      "buffered_fold_0_underpowered_after_purge": 5,
+      "buffered_fold_1_underpowered_after_purge": 4,
+      "insufficient_finite_receivers": 3
+    },
+    "total_ring_eligible_receivers_non_evaluable": 3567
+  },
+  "cross_patient_core_prioritization": {
+    "n_evaluable_cores": 120,
+    "n_cross_patient_abundance_matched_pairs": 681,
+    "frac_higher_state_higher_hladr": 0.6094,
+    "frac_higher_state_higher_ifng_triad": 0.8385,
+    "spearman_state_ifng_triad": 0.5871,
+    "spearman_abundance_ifng_triad": -0.2426
   }
 }

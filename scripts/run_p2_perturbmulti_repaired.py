@@ -7,11 +7,12 @@ Hepatocyte-to-Kupffer/Endothelial Bystander Evaluation.
 from __future__ import annotations
 import os, sys, re, json, time
 from pathlib import Path
+import analysis_paths as paths
 
-os.environ["OMP_NUM_THREADS"] = "10"
-os.environ["MKL_NUM_THREADS"] = "10"
-os.environ["OPENBLAS_NUM_THREADS"] = "10"
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
@@ -32,11 +33,11 @@ from spatialcausal import (
     fit_and_gate_surrogate,
 )
 
-OUT_DIR = PAPER_DIR / "analyses" / "p2_perturbmulti"
+OUT_DIR = paths.ANALYSES / "p2_perturbmulti"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-P_RNA = PAPER_DIR / "data" / "perturbmulti_rna_crispr.h5ad"
-P_PROT = PAPER_DIR / "data" / "perturbmulti_protein_crispr.h5ad"
+P_RNA = paths.DATA / "perturbmulti_rna_crispr.h5ad"
+P_PROT = paths.DATA / "perturbmulti_protein_crispr.h5ad"
 
 # 14 true antibody-measured proteins (excluding RNA stains polyT, rRNA, mtRNA and housekeeping Gapdh)
 ANTIBODY_PROTEINS = [
@@ -81,7 +82,7 @@ def classify_perturbation_label(pert: str) -> tuple[str, str]:
     return "target_gene", prefix
 
 
-def main():
+def main(audit_only=False):
     t0 = time.time()
     ap = ad.read_h5ad(P_PROT)
     prot_vars = list(ap.var_names)
@@ -126,20 +127,25 @@ def main():
 
         sing_rna_idx = matched_rna_idx[is_concordant_singlet]
         sing_prot_idx = matched_prot_idx[is_concordant_singlet]
-        X_sing_rna = f["X"][sing_rna_idx, :].astype(np.float32)
+        X_sing_rna = np.empty((len(sing_rna_idx), len(rna_genes)), dtype=np.float32)
+        for start in range(0, n_rna_total, 5000):
+            a,b = np.searchsorted(sing_rna_idx, [start,start+5000])
+            if a < b:
+                X_sing_rna[a:b] = f["X"][start:start+5000][sing_rna_idx[a:b]-start]
 
         # Also read response genes across all 2.2M cells for hepatocyte->Kupffer/Endothelial test!
-        kupp_endo_genes = sorted(
-            (rna_genes.index(g), g)
-            for g in ["Cxcl9", "Cxcl10", "Ifitm3", "Isg15", "B2m", "H2-Ab1", "C1qa", "C1qc", "Ctss", "Adgre1", "Icam1", "Vcam1", "Tgfb1", "Ccl2", "Kdr", "Esam"]
-            if g in rna_genes
-        )
-        ke_cols = [p[0] for p in kupp_endo_genes]
-        ke_names = [p[1] for p in kupp_endo_genes]
-        X_ke_all = np.empty((n_rna_total, len(ke_cols)), dtype=np.float32)
-        for s in range(0, n_rna_total, 300_000):
-            e = min(s + 300_000, n_rna_total)
-            X_ke_all[s:e] = f["X"][s:e, ke_cols]
+        if not audit_only:
+            kupp_endo_genes = sorted(
+                (rna_genes.index(g), g)
+                for g in ["Cxcl9", "Cxcl10", "Ifitm3", "Isg15", "B2m", "H2-Ab1", "C1qa", "C1qc", "Ctss", "Adgre1", "Icam1", "Vcam1", "Tgfb1", "Ccl2", "Kdr", "Esam"]
+                if g in rna_genes
+            )
+            ke_cols = [p[0] for p in kupp_endo_genes]
+            ke_names = [p[1] for p in kupp_endo_genes]
+            X_ke_all = np.empty((n_rna_total, len(ke_cols)), dtype=np.float32)
+            for s in range(0, n_rna_total, 300_000):
+                e = min(s + 300_000, n_rna_total)
+                X_ke_all[s:e] = f["X"][s:e, ke_cols]
 
     # =========================================================================
     # 1. COMPLETE ATTRITION & PROVENANCE MANIFEST
@@ -185,8 +191,9 @@ def main():
             f"{k[0]} -> {k[1]}": int(v) for k, v in s_obs.groupby(["dataset", "split_role"]).size().items()
         },
     }
-    with open(OUT_DIR / "perturbmulti_provenance_manifest.json", "w") as f:
-        json.dump(manifest, f, indent=2)
+    if not audit_only:
+        with open(OUT_DIR / "perturbmulti_provenance_manifest.json", "w") as f:
+            json.dump(manifest, f, indent=2)
     print("=== PERTURBMULTI PROVENANCE MANIFEST ===")
     print(json.dumps(manifest, indent=2))
 
@@ -269,7 +276,8 @@ def main():
         passed_candidates.append((c_kind, name_id, fmask, gr, t_ev, c_ev))
 
     df_gate = pd.DataFrame(gate_audit_rows)
-    df_gate.to_csv(OUT_DIR / "all_barcodes_three_split_gate_audit.csv", index=False)
+    if not audit_only:
+        df_gate.to_csv(OUT_DIR / "all_barcodes_three_split_gate_audit.csv", index=False)
 
     # =========================================================================
     # 3. EVALUATE GUIDE-SHIFT-SCALED OBSERVATIONAL RECOVERY ON UNTOUCHED COHORT_M6
@@ -286,6 +294,12 @@ def main():
     ])
     xy_ev_sub = s_obs.iloc[obs_sub_ev][["gx", "gy"]].to_numpy(dtype=np.float64)
     sid_ev_sub = s_obs.iloc[obs_sub_ev]["dataset"].to_numpy(dtype=str)
+
+    if audit_only:
+        from perturbmulti_sensitivity import evaluate
+        evaluate(OUT_DIR, passed_candidates, s_obs, X_sing_rna, Y_sing_prot, prot_vars,
+                 obs_sub_ev, X_ev_blind, xy_ev_sub, sid_ev_sub)
+        return
 
     p_col_idx = {p: prot_vars.index(p) for p in ANTIBODY_PROTEINS}
     eval_rows = []
@@ -460,4 +474,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(audit_only="--audit-only" in sys.argv)

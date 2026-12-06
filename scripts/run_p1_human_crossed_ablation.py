@@ -19,18 +19,18 @@ Implements the crossed common-population methodology:
 from __future__ import annotations
 import os, sys, json, time
 from pathlib import Path
+import analysis_paths as paths
 
-os.environ["OMP_NUM_THREADS"] = "12"
-os.environ["MKL_NUM_THREADS"] = "12"
-os.environ["OPENBLAS_NUM_THREADS"] = "12"
-os.environ.setdefault("MPLCONFIGDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp")) / "mpl"))
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl-spatialcausal")
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
 PKG_DIR = PAPER_DIR / "package"
-OLD_SHARED = PAPER_DIR.parent.parent / "shared"
-OLD_PRELIM = OLD_SHARED / "prelim_code"
+OLD_PRELIM = paths.PRELIM
 
 # Insert SpatialCausal 2.0 FIRST so `import spatialcausal` loads v2.0!
 sys.path.insert(0, str(PKG_DIR))
@@ -52,7 +52,7 @@ from spatialcausal import (
     fit_joint_abundance_and_state,
 )
 
-OUT_DIR = PAPER_DIR / "analyses" / "p1_human_tumors"
+OUT_DIR = paths.ANALYSES / "p1_human_tumors"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -88,7 +88,7 @@ def load_xenium_rcc_clean():
     }
 
 
-def run_xenium_rcc():
+def run_xenium_rcc(ablation_only=False, sensitivity_only=False):
     t0 = time.time()
     d = load_xenium_rcc_clean()
     xy = d["xy_um"]
@@ -217,10 +217,40 @@ def run_xenium_rcc():
         ("A2_Abundance_Ring_DispEndo_BlindL", decomp_ring.ring_composition[:, s_col], H_ring_open_blind, common_elig, "cv_ridge"),
         ("A3_State_Disk_ClosedBlindL", decomp_disk.ring_sender_state, H_disk_closed_blind, common_elig, "cv_ridge"),
         ("A4_State_Ring_ColliderFree_ClosedBlindL_PRIMARY", decomp_ring.ring_sender_state, H_ring_closed_blind, common_elig, "cv_ridge"),
-        ("A5_State_Ring_ColliderFree_RidgeBenchmark", decomp_ring.ring_sender_state, H_ring_closed_blind, common_elig, "ridge"),
+        ("A5_State_Ring_SingleFit_MatchedRidge", decomp_ring.ring_sender_state, H_ring_closed_blind, common_elig, "matched_ridge"),
         ("A6_State_Ring_PlusContempPCs_Sensitivity", decomp_ring.ring_sender_state, H_ring_closed_pcs, common_elig, "cv_ridge"),
         ("A7_State_Ring_NoContactSubset_Restricted", decomp_ring.ring_sender_state, H_ring_closed_blind[:, :-2], common_no_contact, "cv_ridge"),
     ]
+
+    # Exposure-origin sensitivity on identical receivers and disk covariates.
+    continuous = decomp_disk.ring_sender_state
+    share = decomp_disk.ring_composition[:, s_col]
+    coding = []
+    for label, exp in [("binary", decomp_disk_bin.ring_total_conflated),
+                       ("continuous_min_zero", (continuous - np.nanmin(eff_mark_cd8[is_cd8_tcell])) * share),
+                       ("continuous_plus_one", (continuous + 1) * share)]:
+        result = fit_trimmed_quantile_aipw(exp[common_elig], outcomes["HLA-DR_prot"][common_elig],
+                        H_disk_closed_blind[common_elig], decomp_ring.xy_um[common_elig],
+                        decomp_ring.sample_id[common_elig], 75.0)
+        coding.append(dict(coding=label, retained=result.retained_fraction, evaluable=result.evaluable))
+    pd.DataFrame(coding).to_csv(OUT_DIR / "xenium_disk_mark_coding.csv", index=False)
+    rna_only = sum(w*z_pool(rna[g], is_cd8_tcell) for g,w in
+                   [("GZMB",.25),("PRF1",.20),("GZMA",.10),("CCL5",.10)]) / .65
+    rows = []
+    for inner,outer in [(15.,75.),(30.,100.)]:
+        dc = build_neighborhood_decomposition(xy,sample_id,fine_types,rna_only,rec_mask,
+                                                "CD8_T_cell",fine_type_order,inner,outer)
+        H = np.column_stack([X_blind_base,dc.ring_composition,dc.n_ring_sender,dc.n_contact_sender,
+                             dc.contact_sender_state] + [outcomes[k] for k in
+                             ("NC_BLEED_CD3E_prot","NC_BLEED_CD8A_prot","NC_BLEED_CD45_prot")])
+        ok = (dc.n_ring_total>=5) & (dc.n_ring_sender>=2)
+        result = fit_sender_state_shift(dc.ring_sender_state[ok],outcomes["HLA-DR_prot"][ok],H[ok],
+                                        dc.xy_um[ok],dc.sample_id[ok],outer)
+        rows.append(dict(inner_um=inner,outer_um=outer,n=result.n_eligible,beta=result.effect,
+                         se=result.se,p=result.pval))
+    pd.DataFrame(rows).to_csv(OUT_DIR / "xenium_rna_sender_receiver_bleed.csv",index=False)
+    if sensitivity_only:
+        return
 
     abl_rows = []
     for spec_name, exp_vec, H_mat, mask_use, meth in ablation_specs:
@@ -234,13 +264,16 @@ def run_xenium_rcc():
             qa = fit_trimmed_quantile_aipw(
                 exp_vec[mask_use], outcomes[oname][mask_use], H_mat[mask_use],
                 decomp_ring.xy_um[mask_use], decomp_ring.sample_id[mask_use],
-                max_exposure_radius_um=75.0, estimand_name=spec_name, nuisance_method=meth,
+                max_exposure_radius_um=75.0, estimand_name=spec_name, nuisance_method="cv_ridge",
                 extra_buffer_um=50.0, block_size_um=500.0, n_splits=4,
             )
             abl_rows.append({
                 "ablation_arm": spec_name,
                 "outcome": oname,
                 "n_receivers": int(np.sum(mask_use)),
+                "n_complete_cases": sh.n_eligible, "effective_clusters": sh.n_clusters,
+                "shift_estimator": meth, "aipw_nuisance": "cv_ridge",
+                "in_sample_R2_exp_on_H": sh.residual_exposure_r2 if meth=="matched_ridge" else np.nan,
                 "dml_evaluable": sh.evaluable,
                 "dml_abstain": sh.abstained_reason,
                 "dml_1sd_effect": round(sh.effect, 4) if sh.evaluable else np.nan,
@@ -248,7 +281,7 @@ def run_xenium_rcc():
                 "dml_ci_low": round(sh.ci_low, 4) if sh.evaluable else np.nan,
                 "dml_ci_high": round(sh.ci_high, 4) if sh.evaluable else np.nan,
                 "dml_pval": sh.pval if sh.evaluable else np.nan,
-                "oof_R2_exp_on_H": round(sh.residual_exposure_r2, 4) if np.isfinite(sh.residual_exposure_r2) else np.nan,
+                "oof_R2_exp_on_H": round(sh.residual_exposure_r2, 4) if np.isfinite(sh.residual_exposure_r2) and meth != "matched_ridge" else np.nan,
                 "aipw_evaluable": qa.evaluable,
                 "aipw_abstain": qa.abstained_reason,
                 "aipw_effect": round(qa.effect, 4) if qa.evaluable else np.nan,
@@ -262,6 +295,9 @@ def run_xenium_rcc():
 
     df_abl = pd.DataFrame(abl_rows)
     df_abl.to_csv(OUT_DIR / "xenium_rcc_crossed_ablation.csv", index=False)
+
+    if ablation_only:
+        return
 
     # =========================================================================
     # 2. JOINT ABUNDANCE-VS-STATE DECOMPOSITION ACROSS DISPLACED REFERENCES & BROADER T-CELL SENSITIVITY
@@ -374,7 +410,7 @@ def run_xenium_rcc():
     print(json.dumps(rev_stats, indent=2))
 
 
-def run_cosmx_breast():
+def run_cosmx_breast(sensitivity_only=False):
     """Independent cross-platform human tumor replication on CosMx Breast (83,564 cells, 0.120280519 um/px)."""
     t0 = time.time()
     sys.path.append(str(OLD_PRELIM))
@@ -403,7 +439,7 @@ def run_cosmx_breast():
     p_map = {n: i for i, n in enumerate(p_names)}
 
     # Load GZMB, PRF1, CCL5, IFNG, HLA-DRA, CXCL9, CXCL10, IFNGR1, IFNGR2 RNA from cosmx h5ad!
-    h5_cosmx = PAPER_DIR / "data" / "cosmx_breast_compact.h5ad"
+    h5_cosmx = paths.DATA / "cosmx_breast_compact.h5ad"
     want_genes = ["GZMB", "GZMA", "PRF1", "CCL5", "IFNG", "HLA-DRA", "HLA-DRB1", "CXCL9", "CXCL10", "IFNGR1", "IFNGR2", "CD8A", "CD3E"]
     rna_df = p20.read_csr_columns(h5_cosmx, "X", want_genes)
     tots_col = next((c for c in cosmx.obs.columns if "ncount" in c.lower() or "total" in c.lower()), None)
@@ -470,6 +506,18 @@ def run_cosmx_breast():
         cosmx_outcomes[f"NC_BLEED_{cd3_p_key}_prot"] = p_log[rec_idx_c, p_map[cd3_p_key]].astype(np.float64)
     if cd45_p_key:
         cosmx_outcomes["NC_BLEED_CD45_prot"] = p_log[rec_idx_c, p_map[cd45_p_key]].astype(np.float64)
+
+    rna_only = sum(w*z_c(rna_c[g]) for g,w in [("GZMB",.20),("IFNG",.15),("PRF1",.10),("CCL5",.05)])
+    dc_rna = build_neighborhood_decomposition(xy_um,sample_id,ctypes,rna_only,rec_mask_c,
+                                               sender_type_c,type_order_c,15.,75.)
+    bleed = np.column_stack([X_blind_c] + [v for k,v in cosmx_outcomes.items() if "BLEED" in k])
+    fit = fit_joint_abundance_and_state(dc_rna,cosmx_outcomes["HLA-DR_prot"],bleed,"stromal_fibroblast",
+                                        min_ring_total=4,n_splits=4,block_size_um=300,extra_buffer_um=40)
+    pd.DataFrame([dict(inner_um=15,outer_um=75,n=fit.n_eligible,beta=fit.beta_state_1sd,
+                       se=fit.se_state_1sd,p=fit.pval_state)]).to_csv(
+        OUT_DIR / "cosmx_rna_sender_receiver_bleed.csv",index=False)
+    if sensitivity_only:
+        return
 
     disp_candidates = [t for t in type_order_c if t not in (sender_type_c, "other_ambiguous", "unassigned")]
     c_rows = []

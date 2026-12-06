@@ -26,16 +26,17 @@ from __future__ import annotations
 import os, sys, json, re, time
 from dataclasses import replace
 from pathlib import Path
+import analysis_paths as paths
 
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
 sys.path.insert(0, str(PAPER_DIR / "package"))
-OLD_PRELIM = PAPER_DIR.parent.parent / "shared" / "prelim_code"
+OLD_PRELIM = paths.PRELIM
 sys.path.append(str(OLD_PRELIM))
 
 import h5py
@@ -57,8 +58,8 @@ from spatialcausal import (
     fit_sender_state_shift,
 )
 
-ANA_DIR = PAPER_DIR / "analyses"
-DATA_DIR = PAPER_DIR / "data"
+ANA_DIR = paths.ANALYSES
+DATA_DIR = paths.DATA
 
 
 def compute_tissue_boundary_distance_um(xy_um: np.ndarray, bin_um: float = 25.0) -> np.ndarray:
@@ -82,7 +83,7 @@ def compute_tissue_boundary_distance_um(xy_um: np.ndarray, bin_um: float = 25.0)
 def gate_threshold_summary(
     gate: pd.DataFrame,
     calibration: pd.DataFrame,
-    thresholds=(0.50, 0.55, 0.58, 0.60, 0.62, 0.63),
+    thresholds=(0.50, 0.55, 0.56, 0.57, 0.58, 0.59, 0.60, 0.62, 0.63),
     strong_z: float = 3.5,
     call_z: float = 2.58,
     shift_t: float = 3.0,
@@ -109,7 +110,10 @@ def gate_threshold_summary(
         rows.append({
             "Gate_Mode": "ungated" if ungated else "gated",
             "AUROC_Floor": th,
-            "N_Distinct_Target_Genes": len(passed_genes),
+            "N_Distinct_Target_Genes": len(passed_genes),  # historical column counts genes with strong hits
+            "N_Genes_With_Strong_Hits": len(passed_genes),
+            "N_All_Selected_Target_Genes": int((eligible & gate.kind.eq("target_gene") &
+                (True if ungated else gate.identifier.isin(passed))).sum()),
             "N_Strong_Total": len(strong),
             "N_Strong_Evaluated": len(selected),
             "Strong_Retention_Pct": round(100.0 * len(selected) / max(len(strong), 1), 1),
@@ -461,58 +465,7 @@ def run_step2_perturbmap_mouse_rigor():
     print(vis_cal.to_string(index=False), flush=True)
 
 
-def hksj_random_effects(betas: np.ndarray, ses: np.ndarray) -> dict:
-    """Hartung-Knapp-Sidik-Jonkman small-sample random-effects meta-analysis sensitivity."""
-    ok = np.isfinite(betas) & np.isfinite(ses) & (ses > 1e-6)
-    b, s = betas[ok], ses[ok]
-    k = len(b)
-    w_fe = 1.0 / (s ** 2)
-    mu_fe = float(np.sum(w_fe * b) / np.sum(w_fe))
-    Q = float(np.sum(w_fe * (b - mu_fe) ** 2))
-    c_denom = float(np.sum(w_fe) - np.sum(w_fe ** 2) / np.sum(w_fe))
-    tau2_dl = max(0.0, (Q - (k - 1)) / max(c_denom, 1e-10))
-    w_re = 1.0 / (s ** 2 + tau2_dl)
-    mu_re = float(np.sum(w_re * b) / np.sum(w_re))
-    q_hksj = float(np.sum(w_re * ((b - mu_re) ** 2)) / max(k - 1, 1))
-    se_hksj = float(np.sqrt(max(q_hksj, 1e-12) / np.sum(w_re)))
-    t_crit = float(stats.t.ppf(0.975, df=max(k - 1, 1)))
-    pval_hksj = float(2.0 * stats.t.sf(abs(mu_re) / max(se_hksj, 1e-12), df=max(k - 1, 1)))
-    return {
-        "k_donors": int(k),
-        "re_mean": round(mu_re, 4),
-        "hksj_se": round(se_hksj, 4),
-        "hksj_ci_low": round(mu_re - t_crit * se_hksj, 4),
-        "hksj_ci_high": round(mu_re + t_crit * se_hksj, 4),
-        "hksj_t_pval": pval_hksj,
-    }
-
-
-def heldout_delta_r2(y: np.ndarray, state_exp: np.ndarray, H_comp: np.ndarray, cv_folds: list[tuple[np.ndarray, np.ndarray]]) -> dict:
-    """Compute held-out R^2 of composition-only vs composition+state (both RidgeCV and CV-stacked HGBT)."""
-    oof_comp_r = np.zeros_like(y)
-    oof_full_r = np.zeros_like(y)
-    oof_comp_g = np.zeros_like(y)
-    oof_full_g = np.zeros_like(y)
-    X_plus = np.column_stack([H_comp, state_exp])
-    from spatialcausal.estimands import _fit_nuisance_reg
-    for fid, (tr, te) in enumerate(cv_folds):
-        oof_comp_r[te] = _fit_nuisance_reg(H_comp[tr], y[tr], H_comp[te], "cv_ridge", fid)
-        oof_full_r[te] = _fit_nuisance_reg(X_plus[tr], y[tr], X_plus[te], "cv_ridge", fid)
-        oof_comp_g[te] = _fit_nuisance_reg(H_comp[tr], y[tr], H_comp[te], "hgbt", 50 + fid)
-        oof_full_g[te] = _fit_nuisance_reg(X_plus[tr], y[tr], X_plus[te], "hgbt", 50 + fid)
-    tot_var = float(np.var(y, ddof=1))
-    r2_cr = 1.0 - float(np.mean((y - oof_comp_r) ** 2)) / tot_var
-    r2_fr = 1.0 - float(np.mean((y - oof_full_r) ** 2)) / tot_var
-    r2_cg = 1.0 - float(np.mean((y - oof_comp_g) ** 2)) / tot_var
-    r2_fg = 1.0 - float(np.mean((y - oof_full_g) ** 2)) / tot_var
-    return {
-        "oof_r2_comp_ridge": round(r2_cr, 5),
-        "oof_r2_comp_plus_state_ridge": round(r2_fr, 5),
-        "delta_oof_r2_state_ridge": round(r2_fr - r2_cr, 5),
-        "oof_r2_comp_hgbt": round(r2_cg, 5),
-        "oof_r2_comp_plus_state_hgbt": round(r2_fg, 5),
-        "delta_oof_r2_state_hgbt": round(r2_fg - r2_cg, 5),
-    }
+from run_p5_multidonor_human_validation import heldout_delta_r2
 
 
 def run_step3_human_boundaries_crc_donors_and_matched_baselines():
@@ -782,12 +735,16 @@ def run_step3_human_boundaries_crc_donors_and_matched_baselines():
             })
 
     # Matched OLS vs RidgeCV vs Buffered DML + Leave-One-Donor-Out (LODO, 35 whole-donor folds!) predictive R2 on CRC
+    patient_prediction = pd.read_csv(ANA_DIR / "p5_multidonor_crc_codex" / "crc_leave_one_patient_out_prediction.csv").set_index("outcome")
     for oname, yv in outs_crc.items():
         m_ok_c = el_crc & np.isfinite(yv)
         pat_el = dc_crc.sample_id[m_ok_c]
         uniq_pats = sorted(np.unique(pat_el))
         lodo_folds = [(np.where(pat_el != p)[0], np.where(pat_el == p)[0]) for p in uniq_pats]
-        r2_lodo = heldout_delta_r2(yv[m_ok_c], dc_crc.ring_sender_state[m_ok_c], H_crc[m_ok_c], lodo_folds)
+        if oname in patient_prediction.index:
+            r2_lodo = patient_prediction.loc[oname].drop(["n","heldout_patients"]).to_dict()
+        else:
+            r2_lodo = heldout_delta_r2(yv[m_ok_c], dc_crc.ring_sender_state[m_ok_c], H_crc[m_ok_c], lodo_folds)
         sh_ols = fit_sender_state_shift(dc_crc.ring_sender_state[m_ok_c], yv[m_ok_c], H_crc[m_ok_c], dc_crc.xy_um[m_ok_c], pat_el, 75.0, nuisance_method="matched_ols", n_splits=5)
         sh_rdg = fit_sender_state_shift(dc_crc.ring_sender_state[m_ok_c], yv[m_ok_c], H_crc[m_ok_c], dc_crc.xy_um[m_ok_c], pat_el, 75.0, nuisance_method="matched_ridge", n_splits=5)
         sh_dml = fit_sender_state_shift(dc_crc.ring_sender_state[m_ok_c], yv[m_ok_c], H_crc[m_ok_c], dc_crc.xy_um[m_ok_c], pat_el, 75.0, nuisance_method="hgbt", n_splits=5)
@@ -803,73 +760,7 @@ def run_step3_human_boundaries_crc_donors_and_matched_baselines():
         })
 
     # Complete 35-Donor Characterization (12 non-evaluable vs 23 evaluable individual fits + common-SD vs within-donor-SD + HKSJ meta!)
-    crc_for = pd.read_csv(ANA_DIR / "p5_multidonor_crc_codex" / "crc_codex_per_patient_forest.csv")
-    pooled_exp_sd = float(np.std(dc_crc.ring_sender_state[el_crc], ddof=1))
-    donor_audit_rows = []
-    for p_id in sorted(np.unique(pats_crc)):
-        m_all = pats_crc == p_id
-        m_tum = m_all & (ctypes_crc == "tumor_epithelial")
-        m_cd8 = m_all & (ctypes_crc == "CD8_T_cell")
-        m_rec15 = dc_crc.sample_id == p_id
-        m_el = m_rec15 & el_crc
-        n_el_p = int(np.sum(m_el))
-        frow = crc_for[crc_for["patient_id"] == p_id].iloc[0]
-        ido_b = float(frow["IDO-1_prot_state_beta"]) if "IDO-1_prot_state_beta" in frow and pd.notna(frow["IDO-1_prot_state_beta"]) else np.nan
-        ido_se = float(frow["IDO-1_prot_state_se"]) if "IDO-1_prot_state_se" in frow and pd.notna(frow["IDO-1_prot_state_se"]) else np.nan
-        exp_sd_p = float(np.std(dc_crc.ring_sender_state[m_el], ddof=1)) if n_el_p >= 2 else np.nan
-        out_sd_ido_p = float(np.std(outs_crc["IDO-1_prot"][m_el], ddof=1)) if n_el_p >= 2 else np.nan
-
-        if n_el_p < 35:
-            reason = f"below_35_ring_eligible_receiver_floor:n_elig={n_el_p}(pure_tumor={int(m_tum.sum())},cd8_t={int(m_cd8.sum())})"
-        elif not np.isfinite(ido_b):
-            reason = f"insufficient_within_donor_spatial_blocks_after_170um_purge:n_elig={n_el_p}"
-        else:
-            reason = "evaluable_individual_donor_fit"
-
-        donor_audit_rows.append({
-            "patient_id": p_id,
-            "immune_group": grp_map_crc[p_id],
-            "n_tma_cores_total": int(len(np.unique(spots_crc[m_all]))),
-            "n_qc_cells_total": int(m_all.sum()),
-            "n_pure_tumor_cells": int(m_tum.sum()),
-            "n_cd8_t_cells": int(m_cd8.sum()),
-            "n_ring_eligible_receivers": n_el_p,
-            "individual_fit_evaluable": bool(np.isfinite(ido_b)),
-            "exclusion_or_status_reason": reason,
-            "donor_state_exposure_sd": round(exp_sd_p, 4) if np.isfinite(exp_sd_p) else np.nan,
-            "pooled_state_exposure_sd": round(pooled_exp_sd, 4),
-            "donor_ido1_outcome_sd": round(out_sd_ido_p, 4) if np.isfinite(out_sd_ido_p) else np.nan,
-            "ido1_within_donor_exp_sd_beta": round(ido_b, 4) if np.isfinite(ido_b) else np.nan,
-            "ido1_within_donor_exp_sd_se": round(ido_se, 4) if np.isfinite(ido_se) else np.nan,
-            "ido1_common_pooled_exp_sd_beta": round(ido_b * (pooled_exp_sd / exp_sd_p), 4) if (np.isfinite(ido_b) and np.isfinite(exp_sd_p) and exp_sd_p > 1e-6) else np.nan,
-            "ido1_common_pooled_exp_sd_se": round(ido_se * (pooled_exp_sd / exp_sd_p), 4) if (np.isfinite(ido_se) and np.isfinite(exp_sd_p) and exp_sd_p > 1e-6) else np.nan,
-        })
-
-    df_da = pd.DataFrame(donor_audit_rows)
-    df_da.to_csv(ANA_DIR / "p5_multidonor_crc_codex" / "crc_35donor_evaluability_and_scale_audit.csv", index=False)
-
-    # Augment crc_codex_meta_and_prioritization.json with HKSJ small-sample RE meta-analysis, common-scale RE meta, and 12-donor summary!
-    crc_meta_p = ANA_DIR / "p5_multidonor_crc_codex" / "crc_codex_meta_and_prioritization.json"
-    crc_meta = json.loads(crc_meta_p.read_text())
-    ev_da = df_da[df_da["individual_fit_evaluable"]]
-    non_ev_da = df_da[~df_da["individual_fit_evaluable"]]
-    crc_meta["IDO-1_prot_state_hksj_sensitivity"] = hksj_random_effects(
-        ev_da["ido1_within_donor_exp_sd_beta"].to_numpy(), ev_da["ido1_within_donor_exp_sd_se"].to_numpy()
-    )
-    crc_meta["IDO-1_prot_state_common_pooled_sd_hksj"] = hksj_random_effects(
-        ev_da["ido1_common_pooled_exp_sd_beta"].to_numpy(), ev_da["ido1_common_pooled_exp_sd_se"].to_numpy()
-    )
-    crc_meta["non_evaluable_12_donors_summary"] = {
-        "n_non_evaluable_donors": int(len(non_ev_da)),
-        "by_immune_group": non_ev_da["immune_group"].value_counts().to_dict(),
-        "n_below_35_eligible_receivers": int((non_ev_da["n_ring_eligible_receivers"] < 35).sum()),
-        "n_insufficient_within_donor_blocks_after_purge": int((non_ev_da["n_ring_eligible_receivers"] >= 35).sum()),
-        "median_ring_eligible_receivers_non_evaluable": float(non_ev_da["n_ring_eligible_receivers"].median()),
-        "median_ring_eligible_receivers_evaluable": float(ev_da["n_ring_eligible_receivers"].median()),
-        "total_ring_eligible_receivers_non_evaluable": int(non_ev_da["n_ring_eligible_receivers"].sum()),
-        "note": f"All 35 donors (including all 12 individually non-evaluable donors with {int(non_ev_da['n_ring_eligible_receivers'].min())}..{int(non_ev_da['n_ring_eligible_receivers'].max())} eligible cells; total {int(non_ev_da['n_ring_eligible_receivers'].sum()):,} eligible receivers across those 12 donors) ARE included in the primary 35-donor pooled donor-clustered joint decomposition (N = 22,824).",
-    }
-    crc_meta_p.write_text(json.dumps(crc_meta, indent=2))
+    crc_meta = json.loads((ANA_DIR / "p5_multidonor_crc_codex" / "crc_codex_meta_and_prioritization.json").read_text())
 
     df_bound = pd.DataFrame(bound_rows)
     df_bound.to_csv(ANA_DIR / "p1_human_tumors" / "boundary_75um_and_state_score_sensitivity.csv", index=False)

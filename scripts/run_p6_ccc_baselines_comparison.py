@@ -15,17 +15,17 @@ Compares SpatialCausal 2.0 against COMMOT, LIANA+, SpatialDM, CellChat, and MIST
 from __future__ import annotations
 import os, sys, json, time
 from pathlib import Path
+import analysis_paths as paths
 
-os.environ.setdefault("OMP_NUM_THREADS", "8")
-os.environ.setdefault("MKL_NUM_THREADS", "8")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "8")
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
 sys.path.insert(0, str(PAPER_DIR / "package"))
-OLD_SHARED = PAPER_DIR.parent.parent / "shared"
-OLD_PRELIM = OLD_SHARED / "prelim_code"
+OLD_PRELIM = paths.PRELIM
 sys.path.append(str(OLD_PRELIM))
 
 import h5py
@@ -43,7 +43,7 @@ from spatialcausal import (
     fit_sender_state_shift,
 )
 
-OUT_DIR = PAPER_DIR / "analyses" / "p6_ccc_baselines"
+OUT_DIR = paths.ANALYSES / "p6_ccc_baselines"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -51,12 +51,18 @@ def run_part1_240axis_crossplatform_native_ccc():
     """Zero-shot evaluation of native CellChat, COMMOT, LIANA+, SpatialDM vs SpatialCausal-graded
     support across 240 shared ligand-receptor candidates on Xenium RCC and CosMx Breast.
     """
-    p3_res = PAPER_DIR.parent / "paper3-rna-only-ccc-reliability" / "results"
+    from ccc_ring_scores import candidate_scores, bootstrap_difference
+    p3_res = PAPER_DIR / "analyses/ccc_baselines_inputs"
     dx = pd.read_csv(p3_res / "p3f_tool_scores_xenium.csv")
     dc = pd.read_csv(p3_res / "p3f_tool_scores_cosmx.csv")
     vx = pd.read_csv(p3_res / "pVf_survival_labels_xenium.csv")
     vc = pd.read_csv(p3_res / "pVf_survival_labels_cosmx.csv")
-
+    cells = pd.concat([candidate_scores(PAPER_DIR,c,l) for c,l in [("xenium",vx),("cosmx",vc)]],
+                      ignore_index=True)
+    cells.to_csv(OUT_DIR / "ccc_geometry_candidate_scores.csv", index=False)
+    disk_check = cells[(cells.platform=="xenium") & (cells.inner_um==0)].merge(vx,on="candidate",validate="1:1")
+    if not np.allclose(disk_check.observed_rho, disk_check.observed_spearman, atol=1e-5, rtol=0):
+        raise ValueError("Cell-derived Xenium disk scores diverge from the deposited benchmark")
     mx = dx.merge(vx[["candidate", "observed_spearman", "protein_effect", "protein_supported", "rna_supported", "null_passing", "sensitivity_robust", "L_sender_frac"]], on="candidate")
     mc = dc.merge(vc[["candidate", "observed_spearman", "protein_effect", "protein_supported", "rna_supported", "null_passing", "sensitivity_robust", "L_sender_frac"]], on="candidate")
     both = mx.merge(mc, on=["candidate", "sender_type", "ligand", "receiver_type", "receptor"], suffixes=("_xen", "_cos"))
@@ -75,6 +81,18 @@ def run_part1_240axis_crossplatform_native_ccc():
             0.0,
         )
 
+    for platform, suffix in [("xenium","xen"),("cosmx","cos")]:
+        ring = cells[(cells.platform==platform) & (cells.inner_um==15)].set_index("candidate")
+        both[f"ring_score_{suffix}"] = both.candidate.map(ring.score)
+        both[f"ring_fraction_{suffix}"] = both.candidate.map(ring.sender_fraction)
+    uncertainty = []
+    for geom, field in [("disk","spatialcausal_rna_only_score_xen"),("ring","ring_score_xen")]:
+        by_label = vx[["candidate","sender_type","ligand","receiver_type","protein_outcome","protein_supported"]].merge(
+            both[["candidate",field,"commot_score_xen"]],on="candidate",validate="1:1")
+        uncertainty.append(dict(geometry=geom, **bootstrap_difference(
+            by_label, by_label[field].to_numpy(), by_label.commot_score_xen.to_numpy())))
+    pd.DataFrame(uncertainty).to_csv(OUT_DIR / "ccc_paired_commot_bootstrap.csv",index=False)
+
     # Zero-shot evaluation against INDEPENDENT protein-grounded support (y_xen_prot, y_cos_prot) — ZERO circularity!
     y_cos_strict = both["protein_supported_cos"].astype(int).to_numpy()
     y_xen_strict = both["protein_supported_xen"].astype(int).to_numpy()
@@ -85,18 +103,19 @@ def run_part1_240axis_crossplatform_native_ccc():
         ("LIANA+ (consensus rank)", "liana_score"),
         ("SpatialDM (bivariate Moran's I)", "spatialdm_score"),
         ("COMMOT (optimal transport)", "commot_score"),
-        ("SpatialCausal_RNA_Gate (no protein input)", "spatialcausal_rna_only_score"),
+        ("SpatialCausal_RNA_Gate (archived disk)", "spatialcausal_rna_only_score"),
+        ("SpatialCausal_RNA_Gate (15-75 um ring)", "ring_score"),
     ]:
         sx = both[f"{col_base}_xen"].to_numpy(dtype=float)
         sc = both[f"{col_base}_cos"].to_numpy(dtype=float)
 
-        auc_within_xen = float(roc_auc_score(y_xen_strict, sx)) if len(np.unique(sx)) > 2 else 0.50
-        auc_within_cos = float(roc_auc_score(y_cos_strict, sc)) if len(np.unique(sc)) > 2 else 0.50
-        auc_xen_to_cos = float(roc_auc_score(y_cos_strict, sx)) if len(np.unique(sx)) > 2 else 0.50
-        ap_xen_to_cos = float(average_precision_score(y_cos_strict, sx)) if len(np.unique(sx)) > 2 else float(np.mean(y_cos_strict))
+        auc_within_xen = float(roc_auc_score(y_xen_strict, sx))
+        auc_within_cos = float(roc_auc_score(y_cos_strict, sc))
+        auc_xen_to_cos = float(roc_auc_score(y_cos_strict, sx))
+        ap_xen_to_cos = float(average_precision_score(y_cos_strict, sx))
         cross_spearman = float(stats.spearmanr(sx, sc).statistic) if (np.std(sx) > 0 and np.std(sc) > 0) else 0.0
         # Confounding correlation with raw sender cell-type fraction!
-        corr_abundance_xen = float(stats.spearmanr(sx, both["L_sender_frac_xen"]).statistic) if np.std(sx) > 0 else 0.0
+        corr_abundance_xen = float(stats.spearmanr(sx, both["ring_fraction_xen" if col_base == "ring_score" else "L_sender_frac_xen"]).statistic) if np.std(sx) > 0 else 0.0
         frac_zero_cos = float(np.mean(sc == 0.0))
 
         # Top-20 precision on independent CosMx strict support
@@ -272,4 +291,5 @@ def run_part2_misty_and_bleed_decoy_panel():
 
 if __name__ == "__main__":
     run_part1_240axis_crossplatform_native_ccc()
-    run_part2_misty_and_bleed_decoy_panel()
+    if "--geometry-only" not in sys.argv:
+        run_part2_misty_and_bleed_decoy_panel()

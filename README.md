@@ -1,7 +1,9 @@
 # SpatialCausal v2.1 — Self-Contained Code, Derived Archive & Reproducibility Deposit
 
-**Paper:** *SpatialCausal separates neighboring-cell state from abundance in spatial omics*  
-**Author:** Amir Asiaee (`amir.asiaeetaheri@vumc.org`), Department of Biostatistics, Vanderbilt University Medical Center, Nashville, TN, USA  
+**Paper:** *Disentangling the causal roles of cell state and abundance in spatial omics*  
+**Authors:** Amir Asiaee<sup>1,*</sup>, Siyuan Ma<sup>1</sup>, and Hirak Sarkar<sup>2</sup>  
+<sup>1</sup>Department of Biostatistics, Vanderbilt University Medical Center, Nashville, TN, USA (`amir.asiaeetaheri@vumc.org`)  
+<sup>2</sup>Department of Computer Science, College of Connected Computing, Vanderbilt University, Nashville, TN, USA  
 **License:** MIT (`LICENSE`)
 
 ---
@@ -18,7 +20,7 @@ Spatial omics assays measure both the lineage composition of neighboring cells a
 
 ---
 
-## Public Datasets & Accessions (8 Cohorts, >3.9M Units)
+## Public Datasets & Accessions (9 Cohorts, >3.9M Units)
 
 | Cohort Name | Modality & Scale | Public Provenance / Accession |
 |---|---|---|

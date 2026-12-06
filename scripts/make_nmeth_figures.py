@@ -26,6 +26,7 @@ import matplotlib._mathtext as _mt
 # Ensure mathtext subscripts/superscripts never shrink below 88% of base font size (>= 6.5 pt at \textwidth!)
 _mt.SHRINK_FACTOR = 0.88
 
+from scipy import stats
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.gridspec import GridSpec
@@ -441,7 +442,7 @@ def make_fig1():
         (lung_icon, "Perturb-map mouse lung", "MICSSS + Visium", "2,192 lesions",
          "8 mice · 41 lobes; 3 Visium mice", "Tgfbr2 / Socs1 vs. 74 F8", "KO spatial contrasts", 2192, teal, mint),
         (barcode_icon, "Stereo-seq & DBiT CRISPR", "Spatial CRISPR · 3 chips", "229,775 cellbins",
-         "14 DBiT files · 32,079 px", "NTC guides", "Provenance & eligibility", 229775, slate, "#EBEFF3"),
+         f"14 DBiT files · {pd.read_csv(ANA_DIR / 'p4_perturbation_platforms/extended_data_perturb_dbit_control_audit.csv').n_spots_with_sgRNA.sum():,} px", "NTC guides", "Provenance & eligibility", 229775, slate, "#EBEFF3"),
     ]
 
     def badge(x, y, caption, color, tint):
@@ -499,7 +500,7 @@ def make_fig2():
         ("A2_Abundance_Ring_DispEndo_BlindL", "A2: Abundance (disp. endo.)"),
         ("A3_State_Disk_ClosedBlindL", "A3: Disk state"),
         ("A4_State_Ring_ColliderFree_ClosedBlindL_PRIMARY", "A4: Ring state (primary)"),
-        ("A5_State_Ring_ColliderFree_RidgeBenchmark", "A5: Ring state (ridge)"),
+        ("A5_State_Ring_SingleFit_MatchedRidge", "A5: Single-fit ridge"),
         ("A7_State_Ring_NoContactSubset_Restricted", "A7: Zero-contact ring"),
         ("A6_State_Ring_PlusContempPCs_Sensitivity", "A6: Ring (+recv. PCs)"),
     ]
@@ -617,7 +618,7 @@ def make_fig3():
     add_panel_label(axA, "A", x=-0.42, y=1.05)
     worlds_a = [
         ("W1_State_Positive", "W1: State (+0.25)"),
-        ("W2_Sharp_Null_Homophily", "W2: Homophily (0)"),
+        ("W2_Sharp_Null_Homophily", "W2: Indep. field (0)"),
         ("W3_Abundance_Only_No_State", "W3: Abund. (0)"),
         ("W4_Lateral_Contact_Bleed", "W4: Bleed (0)"),
         ("W5_Collider_Recruitment", "W5: Collider (+0.25)"),
@@ -657,39 +658,35 @@ def make_fig3():
     axB = fig.add_subplot(gs[0, 1])
     add_panel_label(axB, "B", x=-0.24, y=1.06)
     clean_spines(axB)
-    diag_bars = [
-        ("W2 Unbuf.", float(sim[(sim["world"] == "W2_Sharp_Null_Homophily") & (sim["method"] == "Unbuffered_Shuffled_DML")]["positive_or_false_call_rate"].iloc[0]) * 100, PAL["red"], False),
-        ("W2 Buff.", float(sim[(sim["world"] == "W2_Sharp_Null_Homophily") & (sim["method"] == "SpatialCausal_Buffered_CVRidge")]["positive_or_false_call_rate"].iloc[0]) * 100, PAL["primary"], False),
-        ("W4 Disk", float(sim[(sim["world"] == "W4_Lateral_Contact_Bleed") & (sim["method"] == "Disk_State_NoBleedGuard")]["positive_or_false_call_rate"].iloc[0]) * 100, PAL["bleed"], False),
-        ("W4 Ring", float(sim[(sim["world"] == "W4_Lateral_Contact_Bleed") & (sim["method"] == "SpatialCausal_Buffered_CVRidge")]["positive_or_false_call_rate"].iloc[0]) * 100, PAL["primary"], False),
-        ("W6 Ungated", float(sim[(sim["world"] == "W6_Weak_Surrogate_Null") & (sim["method"] == "Ungated_Surrogate_DML")]["positive_or_false_call_rate"].iloc[0]) * 100, PAL["conflated"], False),
-        ("W6 Gated", float(sim[(sim["world"] == "W6_Weak_Surrogate_Null") & (sim["method"] == "SpatialCausal_v2_Buffered")]["positive_or_false_call_rate"].iloc[0]) * 100, PAL["green"], True),
-    ]
-    xd = np.arange(len(diag_bars))
-    axB.bar(xd, [b[1] for b in diag_bars], color=[b[2] for b in diag_bars], width=0.56)
-    axB.axhline(5.0, color=PAL["gray"], ls="--", lw=0.8, label="Nominal 5%")
-    for idx_d, b in enumerate(diag_bars):
-        txt_b = f"{b[1]:.1f}%*" if b[3] else f"{b[1]:.1f}%"
-        axB.text(idx_d, b[1] + 2.5, txt_b, ha="center", va="bottom", fontsize=7.2, fontweight="bold")
-    axB.text(4.65, 22.0, "* 249/250 abstain;\n0/250 calls", ha="center", va="bottom", fontsize=7.0, color=PAL["green"], fontweight="bold")
-    axB.set_xticks(xd)
-    axB.set_xticklabels([b[0] for b in diag_bars], fontsize=7.5, rotation=24, ha="right")
-    axB.set_ylim(0, 128)
-    axB.set_ylabel("False calls per replicate (%)", fontsize=8.0)
-    axB.legend(loc="upper right", frameon=False, fontsize=7.5)
+    directory = ANA_DIR / "p3_simulation_benchmark"
+    factorial = pd.read_csv(directory / "w2_factorial_attribution.csv")
+    exact = pd.read_csv(directory / "w2_exact_calibration.csv").iloc[0]
+    shared = pd.read_csv(directory / "paired_null_summary.csv").set_index("null").loc["W2 shared 150 um"]
+    rates = list(100*factorial.fpr) + [100*exact.fpr, 100*shared.calls/shared.n]
+    labels = ["Tree, random, iid", "Tree, random, spatial", "Stack, random, spatial",
+              "Stack, 2D, spatial", "Ridge, 2D, spatial", "Ridge, shared field"]
+    colors = [PAL["conflated"]]*2 + [PAL["abundance"]]*2 + [PAL["primary"],PAL["red"]]
+    y = np.arange(len(labels))[::-1]
+    axB.barh(y,rates,color=colors,height=.58)
+    axB.errorbar(100*exact.fpr,y[-2],xerr=[[100*(exact.fpr-exact.ci_low)],[100*(exact.ci_high-exact.fpr)]],
+                 fmt="none",color=PAL["dark"],capsize=2)
+    axB.axvline(5, color=PAL["dark"], ls=":", lw=.8)
+    axB.set_yticks(y,labels,fontsize=7.3)
+    axB.set_xlim(0,102)
+    axB.set_xlabel("W2 false calls (%)")
 
     axC = fig.add_subplot(gs[1, 0])
     add_panel_label(axC, "C", x=-0.28, y=1.10)
     clean_spines(axC)
     yc = np.arange(len(ccc))[::-1]
-    short_m = ["CellChat", "LIANA+", "SpatialDM", "COMMOT", "SpatialCausal\n(RNA gate)"]
+    short_m = ["CellChat", "LIANA+", "SpatialDM", "COMMOT", "RNA gate (disk)", "RNA gate (ring)"]
     axC.barh(yc + 0.15, ccc["within_xenium_auroc"], height=0.28, color=PAL["primary"], label="Protein support AUROC")
     axC.barh(yc - 0.15, np.abs(ccc["spearman_with_sender_abundance"]), height=0.28, color=PAL["abundance"], alpha=0.85, label=r"$|\rho|$ sender abundance")
     axC.axvline(0.50, color=PAL["gray"], ls=":", lw=0.85)
     axC.set_yticks(yc)
     axC.set_yticklabels(short_m, fontsize=7.6)
     axC.set_xlim(0, 0.72)
-    axC.set_ylim(-0.6, 5.1)
+    axC.set_ylim(-0.6, len(ccc)-0.35)
     axC.set_xticks([0.0, 0.2, 0.4, 0.6])
     axC.set_xlabel(r"AUROC or $|\mathrm{Spearman}\ \rho|$", fontsize=8.0)
     axC.legend(loc="lower center", bbox_to_anchor=(0.48, 1.01), frameon=False, ncol=1, fontsize=7.5)
@@ -773,15 +770,15 @@ def make_fig4():
     add_panel_label(axB, "B", x=-0.24, y=1.06)
     clean_spines(axB)
     ctrl_ev = cal[cal["kind"] == "control_guide"]
-    ungated_fpr = float(np.mean(np.abs(ctrl_ev["tau_z"]) > 2.58)) * 100.0
-    se_delta_col = "tau_se_delta_propagated" if "tau_se_delta_propagated" in ctrl_ev.columns else "tau_se"
-    ungated_delta_fpr = float(np.mean(np.abs(ctrl_ev["tau_shift_scaled"] / np.maximum(ctrl_ev[se_delta_col], 1e-12)) > 2.58)) * 100.0
-    gated_fpr = float(np.mean(ctrl_ev["passed_gate"] & (np.abs(ctrl_ev["tau_z"]) > 2.58))) * 100.0
-    bars_b = [
-        ("Ungated\n(cond. SE)", ungated_fpr, PAL["red"], f"{ungated_fpr:.1f}%\n62/210"),
-        ("Ungated\n(delta SE)", ungated_delta_fpr, PAL["abundance"], f"{ungated_delta_fpr:.1f}%\n0/210"),
-        ("Gated\nSpatialCausal", gated_fpr, PAL["green"], "Abstained\n0/210"),
-    ]
+    thresholds = pd.read_csv(ANA_DIR / "p2_perturbmulti/perturbmulti_control_thresholds.csv").set_index(["se","reference"])
+    bars_b = []
+    for key, label, color in [(("conditional","normal_2.58"),"Normal\ncond.",PAL["red"]),
+                              (("conditional","t_2"),"$t_2$\ncond.",PAL["conflated"]),
+                              (("delta","t_2"),"$t_2$\ndelta",PAL["abundance"])]:
+        row = thresholds.loc[key]
+        bars_b.append((label,100*row.calls/row.n,color,f"{int(row.calls)}/{int(row.n)}"))
+    bars_b.append(("Gated",0.,PAL["green"],"Abstained"))
+
     xb = np.arange(len(bars_b))
     axB.bar(xb, [b[1] for b in bars_b], color=[b[2] for b in bars_b], width=0.50)
     for ii, b in enumerate(bars_b):
@@ -927,6 +924,10 @@ def make_fig5():
     axC = fig.add_subplot(gs[1, 0])
     add_panel_label(axC, "C", x=-0.46, y=1.05)
     clean_spines(axC)
+    permutation = pd.read_csv(ANA_DIR / "p4_perturbation_platforms/perturbmap_spillover_label_randomization.csv")
+    swaps = permutation[permutation.test == "Tgfbr2 minus Socs1"].set_index("radius_um")
+    axC.text(0.50, 1.055, f"Min. BH q = {pm_int.bh_q_16.min():.3f}   Swap P = {swaps.at[75,'p']:.3f}, {swaps.at[125,'p']:.3f}",
+             transform=axC.transAxes, ha="center", va="bottom", fontsize=7.6)
     sp_items = [
         (r"$\mathit{Tgfbr2}$ ($\leq$75 µm) $\rightarrow$ Total T", pm_int[(pm_int["boundary_radius_um"] == 75.0) & (pm_int["neighbor_sender_ko"] == "Tgfbr2") & (pm_int["outcome"] == "intratumoral_TotalT_density")].iloc[0], PAL["red"]),
         (r"$\mathit{Tgfbr2}$ ($\leq$125 µm) $\rightarrow$ CD4+ T", pm_int[(pm_int["boundary_radius_um"] == 125.0) & (pm_int["neighbor_sender_ko"] == "Tgfbr2") & (pm_int["outcome"] == "intratumoral_CD4_density")].iloc[0], PAL["red"]),
@@ -952,21 +953,20 @@ def make_fig5():
     axC.axhline(3.5, color=PAL["gray"], ls=":", lw=0.75)
     axC.set_yticks(yc_pos)
     axC.set_yticklabels(lbls_c, fontsize=7.5)
-    axC.set_xlabel(r"Degree-standardized Hájek spillover ($\hat{\tau}_{g,h}^{\mathrm{spill}}$)", fontsize=8.5)
-    axC.text(0.02, 0.97, "Lung lesions (SD)", transform=axC.transAxes, va="top", fontsize=7.2, color=PAL["dark"], fontweight="bold")
-    axC.text(0.02, 0.43, "Liver cells (prog. units)", transform=axC.transAxes, va="top", fontsize=7.2, color=PAL["gray"], fontweight="bold")
+    axC.set_xlabel("Exploratory spillover (lung SD / liver program units)", fontsize=8.0)
 
     axD = fig.add_subplot(gs[1, 1])
     add_panel_label(axD, "D", x=-0.18, y=1.05)
     clean_spines(axD)
     rv = pm_vis.iloc[0]
+    focal = pd.read_csv(ANA_DIR / "p4_perturbation_platforms/perturbmap_visium_focal_mouse_contrasts.csv").set_index("scope").loc["two_focal_mice"]
     xd = np.array([0, 1])
     obs_val = float(rv["obs_dml_mouse_grouped_1sd_slope"]) if "obs_dml_mouse_grouped_1sd_slope" in rv else float(rv["obs_dml_1sd_effect"])
     obs_se = float(rv["obs_dml_mouse_grouped_se"]) if "obs_dml_mouse_grouped_se" in rv else float(rv["obs_dml_se_section_cluster"])
-    vals_d = [float(rv["exp_theta_hajek_sd"]), obs_val]
-    ses_d = [1.96 * float(rv["exp_se_spatial_block"]), 1.96 * obs_se]
+    vals_d = [focal.beta, obs_val]
+    ses_d = [1.96 * focal.se, stats.t.ppf(.975,2) * obs_se]
     axD.bar(xd, vals_d, yerr=ses_d, width=0.44, color=[PAL["red"], PAL["primary"]], capsize=3.0, alpha=0.9)
-    axD.text(0, vals_d[0] + ses_d[0] + 0.16, "Descriptive contrast\n(2 mice; 16 vs. 114 islands)", ha="center", fontsize=7.2, fontweight="bold")
+    axD.text(0, vals_d[0] + ses_d[0] + 0.16, f"2 mice\n{int(focal.treated_islands)} vs. {int(focal.control_islands)} islands", ha="center", fontsize=7.2, fontweight="bold")
     axD.text(1, vals_d[1] + ses_d[1] + 0.16, "Descriptive slope\n(3 mice; 4 sections)", ha="center", fontsize=7.2, fontweight="bold")
     axD.text(0.03, 0.97, "Descriptive panel: 4 sections from 3 mice", transform=axD.transAxes, va="top", fontsize=7.2, color=PAL["dark"])
     axD.set_xticks(xd)
@@ -1029,30 +1029,29 @@ def make_fig6():
 
     axB = fig.add_subplot(gs[0, 1])
     add_panel_label(axB, "B", x=-0.34, y=1.10)
-    re_st = crc_me["IDO-1_prot_state"]
-    re_ab = crc_me["IDO-1_prot_abundance"]
+    re_st = crc_me["IDO-1_prot_state_hksj_sensitivity"]
+    re_ab = crc_me["IDO-1_prot_abundance_hksj_sensitivity"]
     ev_f = crc_fo[crc_fo["evaluable_patient"]].dropna(subset=["IDO-1_prot_state_beta"]).sort_values("IDO-1_prot_state_beta").reset_index(drop=True)
     clean_spines(axB)
     for ii, r in ev_f.iterrows():
         col_pt = PAL["green"] if r["immune_group"] == "CLR" else PAL["primary"]
         axB.errorbar(
-            r["IDO-1_prot_state_beta"], ii + 3.0, xerr=1.96 * min(r["IDO-1_prot_state_se"], 0.28),
+            r["IDO-1_prot_state_beta"], ii + 3.0, xerr=stats.t.ppf(.975, r.strip_df) * r["IDO-1_prot_state_se"],
             fmt="o", color=col_pt, markersize=3.1, lw=0.78, alpha=0.9,
             label=("CLR donor" if r["immune_group"] == "CLR" else "DII donor") if ii in (0, 1) else None,
         )
     axB.axhline(2.15, color=PAL["gray"], ls=":", lw=0.75)
-    hksj_half = 0.5 * (re_st["hksj_ci_high"] - re_st["hksj_ci_low"]) if "hksj_ci_high" in re_st else 2.07387 * re_st.get("hksj_se", re_st["re_se"])
-    axB.errorbar(re_st["re_mean"], 1.15, xerr=hksj_half, fmt="D", color=PAL["red"], markersize=4.8, lw=1.25, capsize=2.0)
-    axB.errorbar(re_ab["re_mean"], 0.0, xerr=1.96 * re_ab["re_se"], fmt="^", color=PAL["abundance"], markersize=4.4, lw=1.15, capsize=1.8)
-    axB.text(re_st["re_mean"] + 0.08, 1.15, "21/23 > 0", fontsize=7.3, color=PAL["red"], va="center", ha="left", fontweight="bold")
+    for meta, level, marker, color in [(re_st,1.15,"D",PAL["red"]),(re_ab,0.0,"^",PAL["abundance"])]:
+        axB.errorbar(meta["re_mean"],level,xerr=(meta["hksj_ci_high"]-meta["hksj_ci_low"])/2,
+                     fmt=marker,color=color,markersize=4.6,lw=1.2,capsize=2)
     axB.axvline(0, color=PAL["gray"], ls="--", lw=0.75)
     yt_idx = [0.0, 1.15] + [k + 3.0 for k in range(1, len(ev_f), 4)]
     yt_lbl = ["RE abundance", "RE state"] + [f"{ev_f.loc[k, 'patient_id']} ({ev_f.loc[k, 'immune_group']})" for k in range(1, len(ev_f), 4)]
     axB.set_yticks(yt_idx)
     axB.set_yticklabels(yt_lbl, fontsize=7.3)
-    axB.set_xlim(-0.38, 0.72)
+    axB.margins(x=.05)
     axB.set_ylim(-0.8, len(ev_f) + 3.4)
-    axB.set_xlabel("Within-patient IDO-1 slope (SD)", fontsize=8.0)
+    axB.set_xlabel("IDO-1 slope (1D strips, 95% CI)", fontsize=8.0)
 
     axC = fig.add_subplot(gs[1, 0])
     add_panel_label(axC, "C", x=-0.20, y=1.05)
@@ -1139,32 +1138,20 @@ def make_extended_data_figures():
 
     add_panel_label(axB, "B", x=-0.18, y=1.05)
     clean_spines(axB)
-    c_cond = crc_jd[(crc_jd["state_definition"] == "continuous_effector_state") & (crc_jd["displaced_reference"] == "stroma_muscle")]
-    outs_b = ["PD-L1_prot", "IDO-1_prot", "HLA-DR_prot", "NC_BLEED_CD8_prot"]
-    xb = np.arange(len(outs_b))
-    t34 = 2.0322445
-    for off, spec, col, lbl in [
-        (-0.12, "collider_free_contact_controlled", PAL["primary"], "Contact-controlled ring"),
-        (0.0, "no_contact_conditioning_bound", PAL["green"], "Contact covariates omitted"),
-    ]:
-        sub = c_cond[c_cond["contact_spec"] == spec].set_index("outcome")
-        axB.errorbar(
-            xb + off, [sub.loc[o, "beta_state_1sd"] for o in outs_b],
-            yerr=[t34 * sub.loc[o, "se_state_1sd"] for o in outs_b],
-            fmt="o", color=col, markersize=4.2, lw=1.0, capsize=1.6, label=lbl,
-        )
-    sub_au = crc_jd[crc_jd["state_definition"] == "schurch_author_gated_state"].set_index("outcome")
-    axB.errorbar(
-        xb + 0.12, [sub_au.loc[o, "beta_state_1sd"] for o in outs_b],
-        yerr=[t34 * sub_au.loc[o, "se_state_1sd"] for o in outs_b],
-        fmt="s", color=PAL["conflated"], markersize=4.0, lw=1.0, capsize=1.6, label="Published phenotype calls",
-    )
-    axB.axhline(0, color=PAL["gray"], ls="--", lw=0.75)
-    axB.set_xticks(xb)
-    axB.set_xticklabels(["PD-L1", "IDO-1", "HLA-DR", "CD8 bleed"], fontsize=7.6)
-    axB.set_ylim(-0.16, 0.65)
-    axB.set_ylabel("Pooled CRC state 1-SD slope", fontsize=8.0)
-    axB.legend(loc="upper right", frameon=False, fontsize=7.3)
+    crc = pd.read_csv(ANA_DIR / "p5_multidonor_crc_codex/crc_joint_within_core_sensitivity.csv")
+    crc = crc[crc.sender_score=="multimarker"]
+    for j, ((within,bleed,inner), block) in enumerate(crc.groupby(["within_core","bleed_adjusted","inner_um"],sort=False)):
+        label = ("Pooled" if not within else "Within core") + (" + bleed" if bleed else "")
+        if inner==35:
+            label += ", 35–100 µm"
+        x = np.arange(3) + (j-1.5)*.12
+        axB.errorbar(x,block.beta,yerr=[block.beta-block.low,block.high-block.beta],
+                     fmt=["o","s","^","D"][j],ms=3.6,capsize=1.6,lw=.9,label=label)
+    axB.axhline(0,color=PAL["gray"],ls="--",lw=.7)
+    axB.set_xticks(np.arange(3),["HLA-DR","PD-L1","IDO-1"])
+    axB.set_ylabel("CRC state slope (95% CI)")
+    axB.set_ylim(-.22,.79)
+    axB.legend(loc="upper left",frameon=False,fontsize=7.4)
     plt.subplots_adjust(wspace=0.38)
     save_both(fig, "ed_fig2_cosmx_and_crc_sensitivity")
 
@@ -1194,8 +1181,8 @@ def make_extended_data_figures():
         "GSM9514758_sgCounts_Bru.LC.1.33.3.txt.gz": "Lung LC1-33.3",
     }
     s_lbls = [dbit_label_map.get(s, s.replace("_", " ").replace(".txt.gz", "")) for s in dbit["sg_file"]]
-    ax1.barh(yd + 0.16, dbit["n_spots_any_control_umi"], height=0.30, color=PAL["bleed"], label="Any control / NTC UMI > 0")
-    ax1.barh(yd - 0.16, dbit["n_spots_clean_single_control"], height=0.30, color=PAL["primary"], label="Clean single-control pixels")
+    ax1.barh(yd + 0.16, dbit["n_control_only_pixels"], height=0.30, color=PAL["bleed"], label="Control-only pixels")
+    ax1.barh(yd - 0.16, dbit["n_spots_clean_single_control"], height=0.30, color=PAL["primary"], label="One distinct control guide")
     ax1.axvline(10.0, color=PAL["red"], ls="--", lw=0.95, label="Eligibility floor ($n$ = 10)")
     ax1.set_yticks(yd)
     ax1.set_yticklabels(s_lbls, fontsize=7.5)
@@ -1211,7 +1198,7 @@ def make_extended_data_figures():
         ["Perturb-map", "S-BIAD267", "2,192 (8 mice)", "74 F8 controls", "21 KOs; spillover"],
         ["KP Visium", "GSE193460", "7,627; 3 mice", "114 ctrl islands", "Perilesional Tgfbr2"],
         ["Brain P-seq", "GSE274447", "229,775 (3 chips)", "1.6% singlets", "7–96 ctrl (<10 on 2/3)"],
-        ["Perturb-DBiT", "GSE319277", "32,079 px (14)", "25 ctrl guides", "0–8 clean px (<10)"],
+        ["Perturb-DBiT", "GSE319277", f"{dbit.n_spots_with_sgRNA.sum():,} px (14 files)", f"{dbit.n_control_only_pixels.sum()} control-only", f"{dbit.passes_single_control_floor.sum()}/14 clear floor"],
     ]
     tbl2 = ax2.table(
         cellText=c_rows, colLabels=c_cols,
@@ -1254,7 +1241,7 @@ def make_extended_data_figures():
         (("Buffered_Interleaved_2D", "Raw_Tree_HGBT", "shifted_blocks", 550.0), "2D raw HGBT"),
         (("Buffered_Strip_1D", "Raw_Tree_HGBT", "single_grid", 550.0), "1D strip HGBT"),
         (("Buffered_Interleaved_2D", "CV_Ridge", "shifted_blocks", 550.0), "2D CV-ridge DML"),
-        (("Oracle_NoSplit", "Oracle_True_Nuisance", "shifted_blocks", 550.0), "Oracle nuisance"),
+        (("Oracle_NoSplit", "Oracle_True_Nuisance", "shifted_blocks", 550.0), "Fitted exposure oracle"),
         (("Single_Fit_NoSplit", "Matched_RidgeCV", "shifted_blocks", 550.0), "Matched RidgeCV"),
     ]
     y3a = np.arange(len(arms_order))[::-1]
@@ -1279,7 +1266,7 @@ def make_extended_data_figures():
     clean_spines(ax3B)
     w5i = w5c.set_index("specification")
     b_rows = [
-        ("All-elig.\n(full SD)", float(w5i.loc["All_Eligible_PreIntervention_SpatialCausal", "mean_common_full_sd_slope"]), float(w5i.loc["All_Eligible_PreIntervention_SpatialCausal", "emp_sd_common_full_sd_slope"]), PAL["primary"]),
+        ("All-elig.\n(boosted)", float(w5i.loc["All_Eligible_PreIntervention_SpatialCausal", "mean_common_full_sd_slope"]), float(w5i.loc["All_Eligible_PreIntervention_SpatialCausal", "emp_sd_common_full_sd_slope"]), PAL["primary"]),
         ("Post-contact\ncond.", float(w5i.loc["All_Eligible_Conditioning_PostContact_Collider", "mean_common_full_sd_slope"]), float(w5i.loc["All_Eligible_Conditioning_PostContact_Collider", "emp_sd_common_full_sd_slope"]), PAL["conflated"]),
         ("No-contact\n(full SD)", float(w5i.loc["Zero_Contact_Restricted_Subset", "mean_common_full_sd_slope"]), float(w5i.loc["Zero_Contact_Restricted_Subset", "emp_sd_common_full_sd_slope"]), PAL["bleed"]),
         ("No-contact\n(subset SD)", float(w5i.loc["Zero_Contact_Restricted_Subset", "mean_within_subset_sd_slope"]), float(w5i.loc["Zero_Contact_Restricted_Subset", "emp_sd_within_subset_sd_slope"]), PAL["red"]),

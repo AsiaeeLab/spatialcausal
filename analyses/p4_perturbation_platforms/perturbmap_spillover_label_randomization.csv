@@ -1,0 +1,7 @@
+radius_um,outcome,test,contrast,seed,permutations,exceedances,p
+75,intratumoral_TotalT_density,Tgfbr2 vs seven controls,-0.1754554363064795,20261203,1999,85,0.043
+75,intratumoral_TotalT_density,Tgfbr2 vs F8,-0.06665152908981639,20261203,1999,1243,0.622
+75,intratumoral_TotalT_density,Tgfbr2 minus Socs1,-0.11061274269179565,20261203,1999,791,0.396
+125,intratumoral_CD4_density,Tgfbr2 vs seven controls,-0.19412980537061128,20261203,1999,59,0.03
+125,intratumoral_CD4_density,Tgfbr2 vs F8,-0.14579883456665196,20261203,1999,544,0.2725
+125,intratumoral_CD4_density,Tgfbr2 minus Socs1,-0.17213844920541257,20261203,1999,398,0.1995

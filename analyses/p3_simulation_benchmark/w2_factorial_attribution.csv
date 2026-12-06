@@ -1,0 +1,5 @@
+split,learner,variance,n,calls,fpr
+Random_Cell_KFold,Raw_Tree_HGBT,cell_iid,250,177,0.708
+Random_Cell_KFold,Raw_Tree_HGBT,shifted_blocks,250,26,0.104
+Random_Cell_KFold,CV_Stacked_Linear_HGBT,shifted_blocks,250,24,0.096
+Buffered_Interleaved_2D,CV_Stacked_Linear_HGBT,shifted_blocks,250,31,0.124

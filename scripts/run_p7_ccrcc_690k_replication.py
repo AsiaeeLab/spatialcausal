@@ -5,10 +5,10 @@ Human Clear Cell Renal Cell Carcinoma (ccRCC) RNA+Protein Specimen (Recommended 
 Dataset provenance:
   - Public portal: https://www.10xgenomics.com/datasets/xenium-protein-ffpe-human-renal-ccrcc
   - CloudFront S3: https://cf.10xgenomics.com/samples/xenium/4.0.0/Xenium_V1_Human_Clear_Cell_Renal_Cell_Carcinoma_FFPE_Protein
-  - Raw store:     ./data/xenium_ccrcc_690k/
+  - Raw store:     $SPATIALCAUSAL_DATA_DIR/xenium_ccrcc_690k/
 
 Locked design (frozen before outcome inspection):
-  1. Verify donor/specimen independence against discovery 465,534-cell Xenium RCC specimen
+  1. Compare experiment provenance against the discovery 465,534-cell Xenium RCC specimen
      (AcePix Biosciences vs Discovery Life Sciences; distinct experiment_uuid, run_start_time,
       region_area 114.12 mm^2 vs 66.01 mm^2, and RNA panel hKidney_100g 377+100=477 genes vs 377+28=405).
      Record pre-fit panel compatibility: all 5 cytotoxic state markers (GranzymeB protein, GZMB/PRF1/GZMA/CCL5 RNA),
@@ -32,16 +32,17 @@ Locked design (frozen before outcome inspection):
 from __future__ import annotations
 import os, sys, json, hashlib, tarfile, time
 from pathlib import Path
+import analysis_paths as paths
 
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
 sys.path.insert(0, str(PAPER_DIR / "package"))
-OLD_PRELIM = PAPER_DIR.parent.parent / "shared" / "prelim_code"
+OLD_PRELIM = paths.PRELIM
 sys.path.append(str(OLD_PRELIM))
 
 import h5py
@@ -59,9 +60,9 @@ from spatialcausal import (
     fit_trimmed_quantile_aipw,
 )
 
-RAW_DIR = Path(os.environ.get("SPATIALCAUSAL_CCRCC2_DIR", "./data/xenium_ccrcc_690k"))
-DISC_V4_DIR = Path(os.environ.get("SPATIALCAUSAL_RCC1_DIR", "./data/xenium_rcc_v4"))
-OUT_DIR = PAPER_DIR / "analyses" / "p7_ccrcc_690k_replication"
+RAW_DIR = Path(os.environ.get("SPATIALCAUSAL_CCRCC2_DIR", paths.DATA / "xenium_ccrcc_690k"))
+DISC_V4_DIR = Path(os.environ.get("SPATIALCAUSAL_RCC1_DIR", paths.DATA / "xenium_rcc_v4"))
+OUT_DIR = paths.ANALYSES / "p7_ccrcc_690k_replication"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -102,7 +103,7 @@ def z_pool(arr: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return ((arr - mu) / sd).astype(np.float32)
 
 
-def main():
+def main(joint_only=False):
     t0 = time.time()
     exp_rep = json.loads((RAW_DIR / "ccrcc_690k_experiment.xenium").read_text())
     exp_disc = json.loads((DISC_V4_DIR / "experiment.xenium").read_text()) if (DISC_V4_DIR / "experiment.xenium").exists() else {}
@@ -176,7 +177,8 @@ def main():
             "region_area_um2": float(exp_rep["region_area"]),
             "rna_targets": f"{exp_rep['panel_num_targets_predesigned']} predesigned ({exp_rep['panel_predesigned_id']}) + {exp_rep['panel_num_targets_custom']} custom ({exp_rep['panel_name']}) = 477 RNA",
             "protein_targets": int(exp_rep["num_protein_targets"]),
-            "donor_independence_verified": bool(exp_rep["experiment_uuid"] != exp_disc.get("experiment_uuid", "")),
+            "patient_identifiers_available": False,
+            "distinct_experiment_uuids": bool(exp_rep["experiment_uuid"] != exp_disc.get("experiment_uuid", "")),
             "sha256_matrix_h5": sha256_file(RAW_DIR / "ccrcc_690k_cell_feature_matrix.h5"),
             "sha256_cells_parquet": sha256_file(RAW_DIR / "ccrcc_690k_cells.parquet"),
             "sha256_cell_groups_csv": sha256_file(RAW_DIR / "ccrcc_690k_cell_groups.csv"),
@@ -370,20 +372,31 @@ def main():
                     "outcome": oname,
                     "n_eligible": jr.n_eligible,
                     "n_clusters": jr.n_clusters,
-                    "beta_state_1sd": round(jr.beta_state_1sd, 4),
-                    "se_state_1sd": round(jr.se_state_1sd, 4),
+                    "beta_state_1sd": jr.beta_state_1sd,
+                    "se_state_1sd": jr.se_state_1sd,
                     "pval_state": jr.pval_state,
-                    "beta_abundance_1sd": round(jr.beta_abundance_1sd, 4),
-                    "se_abundance_1sd": round(jr.se_abundance_1sd, 4),
+                    "beta_abundance_1sd": jr.beta_abundance_1sd,
+                    "se_abundance_1sd": jr.se_abundance_1sd,
                     "pval_abundance": jr.pval_abundance,
-                    "beta_interaction_1sd": round(jr.beta_interaction_1sd, 4),
+                    "beta_interaction_1sd": jr.beta_interaction_1sd,
                     "pval_interaction": jr.pval_interaction,
-                    "diff_state_minus_abundance": round(jr.diff_state_minus_abundance, 4),
-                    "se_diff": round(jr.se_diff, 4),
+                    "diff_state_minus_abundance": jr.diff_state_minus_abundance,
+                    "se_diff": jr.se_diff,
                     "pval_diff": jr.pval_diff,
                 })
     df_joint = pd.DataFrame(joint_rows)
     df_joint.to_csv(OUT_DIR / "ccrcc_690k_joint_decomposition.csv", index=False)
+
+    bleed = np.column_stack([X_wnn] + [outcomes_all[f"NC_BLEED_{m}_prot"][rec_wnn_idx]
+                                       for m in ("CD8A","CD3E","CD45")])
+    fit = fit_joint_abundance_and_state(decomp_rna_only, outcomes_all["HLA-DR_prot"][rec_wnn_idx],
+                                        bleed, "endothelial", n_splits=4, block_size_um=500)
+    pd.DataFrame([dict(sender_score="RNA_only", receiver_adjustment="CD8A/CD3E/CD45",
+                       outcome="HLA-DR_prot", n=fit.n_eligible, clusters=fit.n_clusters,
+                       beta=fit.beta_state_1sd, se=fit.se_state_1sd, p=fit.pval_state)]).to_csv(
+        OUT_DIR / "ccrcc_joint_receiver_bleed_sensitivity.csv", index=False)
+    if joint_only:
+        return
 
     # =========================================================================
     # 2. PRIMARY + SCORE + BOUNDARY-GUARD + ANNOTATION SENSITIVITY SUITE
@@ -491,4 +504,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(joint_only="--joint-only" in sys.argv)

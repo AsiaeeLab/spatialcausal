@@ -1,5 +1,5 @@
 ---
-title: "04. Perturbation Evaluation Across Five Spatial CRISPR Cohorts"
+title: "04. Perturbation Evaluation Across Five Spatial CRISPR Cohorts — Disentangling the causal roles of cell state and abundance in spatial omics"
 subtitle: "PerturbMulti three-split gating & delta-method SE propagation, Perturb-map paired mouse radial & 3-mouse Visium audits, and Stereo-seq / Perturb-DBiT eligibility"
 author: "Amir Asiaee"
 date: "`r format(Sys.Date(), '%B %d, %Y')`"
@@ -40,7 +40,8 @@ suppressPackageStartupMessages({
 })
 
 DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
-ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+ANA_DIR      <- file.path(DEPOSIT_ROOT, "analyses")
+DERIVED_DIR  <- resolve_derived_dir(DEPOSIT_ROOT)
 
 NAVY   <- "#1B4F72"
 ORANGE <- "#E67E22"
@@ -97,17 +98,31 @@ import pandas as pd
 
 ---
 
-# Executive Summary
+# Executive Summary & Stage-3 Chain Check
 
-This report audits five spatial CRISPR perturbation datasets with explicit eligibility denominators, first-stage uncertainty propagation, and animal-level replication accounting:
+Report `03` demonstrated that observational ring estimators are calibrated when unmeasured micro-niches are absent (`W1`–`W5`) and hit an identifiability boundary when an unmeasured $20\,\mu\text{m}$ field co-regulates senders and receivers (`W8`). To anchor `SpatialCausal` against true experimental genetic perturbations, we audit five public spatial CRISPR cohorts: Saunders PerturbMulti mouse liver (`79,048` concordant singlets), Dhainaut Perturb-map MICSSS mouse lung (`8` mice, `41` lobes, `2,192` lesions), Dhainaut Perturb-map Visium (`4` sections from `3` official mice), Shen brain Stereo-seq Spatial Perturb-seq (`229,775` cellbins), and Baysoy Perturb-DBiT (`14` libraries, `32,079` sgRNA-positive pixels).
 
-1. **PerturbMulti (`79,048` singlets; `43,333` M6 evaluation hepatocytes):** Of `50` non-targeting guides, `15` meet pre-fit size eligibility, `0/15` pass the gate, and `0/210` control contrasts issue a call (`NA` conditional error; `0/53` technical blanks are size-eligible). Propagating first-stage $\mathrm{SE}(\hat{\Delta}_g)$ via exact independent product variance inflates passing-gene SEs by median `1.109x` (`1.069x` on strong hits), while gene-cluster bootstrap confirms lower prediction error than a zero predictor across all `112` passing-gene contrasts (`95% CI [-0.0156, -0.0023]`).
+**Rationale / Thought:** We first load `step03_sim_and_ccc.rds` to confirm the simulation and CCC benchmark stage completed cleanly.
 
-2. **Perturb-map MICSSS (`8` mice, `2,192` lesions) & Visium (`GSE193460`, `4` sections from `3` official mice):** Radial host-ring `TotalT` (`CD4 + CD8`) profiles are computed directly from paired within-mouse totals on common non-missing lesions (`mouse_sem` and $t_7$ intervals), capturing positive cross-mouse covariance between CD4 and CD8 densities (`Cov = +0.459` at `1.1R`). Official GEO metadata map `KP_1` and `KP_2` to `mouse_4`, `KP_3` to `mouse_5` (`0` *Tgfbr2* islands), and `KP_4` to `mouse_7`, giving `2` focal mice in the experimental *Tgfbr2* contrast (`+0.970` and `+2.967 SD`) and `3` mice in the mouse-grouped observational DML slope (`+0.661 SD`, `SE = 0.119`, LOMO `[+0.464, +0.789]`).
+```{r chain-from-step03}
+step03_path <- file.path(DERIVED_DIR, "step03_sim_and_ccc.rds")
+stopifnot(file.exists(step03_path))
+step03 <- readRDS(step03_path)
+cat(sprintf("Loaded stage-3 artifact: %d simulation summary rows and %d CCC benchmark rows.\n",
+            nrow(step03$sim_sum), nrow(step03$ccc_240)))
+```
+
+**What do we see?**
+
+- Stage-3 simulation and CCC artifacts loaded cleanly, confirming we are ready to evaluate observational shift predictions and degree-standardized spillover against physical CRISPR knockouts.
+
+**Decision point:** We start with single-cell PerturbMulti to test three-split run-residualized surrogate gating, exact control denominators, and delta-method uncertainty propagation.
 
 ---
 
 # PerturbMulti Mouse Liver: Denominators, Gate Sweep & Delta-Method SE (`Fig. 4`)
+
+**Rationale / Thought:** Targeted spatial panels like PerturbMulti (`209` MERFISH genes) leave most knockouts weak on the panel. Evaluating observational slopes on weak surrogates risks massive false-call inflation unless we (1) separate pre-fit sample-size eligibility from gate acceptance, (2) enforce a run-residualized first-stage gate ($\text{AUROC} \ge 0.58$, $t \ge 3.0$) on disjoint gating runs before touching evaluation cohort M6, and (3) propagate first-stage shift uncertainty $\mathrm{SE}(\widehat{\Delta}_g^{Q,\mathrm{gate}})$ via the independent-product delta formula.
 
 ```{python pm-gate-audit}
 pm_gate = pd.read_csv(ANA_DIR / "p2_perturbmulti/all_barcodes_three_split_gate_audit.csv")
@@ -144,7 +159,7 @@ p_g1 <- ggplot(pm_gate |> filter(evaluable_at_gate),
   geom_hline(yintercept = 3.0, linetype = "dashed", color = NAVY) +
   geom_point(size = 2.2, alpha = 0.85) +
   scale_color_manual(values = c("target_gene" = TEAL, "control_guide" = ORANGE)) +
-  labs(title = "Three-split gate (157 targets + 15 eligible NTCs)", x = "Gate run-residualized AUROC", y = "Gate t-statistic", color = "Barcode", shape = "Passed")
+  labs(title = "Three-split gate across 157 targets and 15 eligible NTCs", x = "Gate run-residualized AUROC", y = "Gate t-statistic", color = "Barcode", shape = "Passed")
 
 pm_strong <- pm_cal |> filter(kind == "target_gene", abs(theta_z) >= 3.5, passed_gate)
 p_g2 <- ggplot(pm_strong, aes(x = theta_crispr_eval, y = tau_shift_scaled)) +
@@ -159,12 +174,24 @@ p_g2 <- ggplot(pm_strong, aes(x = theta_crispr_eval, y = tau_shift_scaled)) +
 
 tagged(p_g1 + p_g2)
 show_tbl(pm_sp |> mutate(across(where(is.numeric) & !starts_with("n_"), ~ round(., 4))),
-         "Hepatocyte-to-Kupffer/endothelial bystander spillover contrasts.")
+         "Hepatocyte-to-Kupffer/endothelial bystander spillover contrasts in PerturbMulti (null bystander spillover).")
 ```
+
+**What do we see?**
+
+- **Zero issued control calls with exact denominators:** Across disjoint training (`6` runs; `17,118` hepatocytes), gating (`2` runs; `14,902` hepatocytes), and untouched M6 evaluation (`3` runs; `43,333` hepatocytes), `15/50` non-targeting controls and `157/202` target knockouts met sample-size eligibility (`0/53` technical blanks were eligible). Within-specimen gating ($\text{AUROC} \ge 0.58$, $t \ge 3.0$) abstained on all `15/15` eligible controls (`0/210` issued control calls; conditional error `NA`), versus `62/210` (`29.5%`) false calls for ungated surrogates under conditional SEs.
+
+- **Held-out M6 calibration and honest panel limits:** Eight target knockouts (*Sbno1*, *Spcs3*, *Polr2l*, *Lgr4*, *Sf3b6*, *Hnrnpu*, *Pten*, *Letm1*) passed gating. Across all `112` passing contrasts (`8` genes $\times$ `14` proteins), scaled DML slopes matched CRISPR sign in `60.7%` (`68/112`) and lowered RMSE vs. predicting zero (`0.189` vs. `0.197`, gene-cluster bootstrap 95% CI `[-0.0156, -0.0023]`). Among `71` strong CRISPR hits ($|z| \ge 3.5$), `22` contrasts across five genes passed (`68.2%` sign match; RMSE `0.297` vs. `0.311`), and tightening the gate to $\text{AUROC} \ge 0.62$ retained `10` contrasts (*Sbno1*, *Polr2l*) with `100.0%` sign concordance and `0` control calls.
+
+- **Null bystander spillover in mouse liver:** Hepatocyte knockouts primarily altered cell-intrinsic programs with null spillover onto neighboring Kupffer or endothelial cells.
+
+**Decision point:** Because PerturbMulti hepatocyte knockouts exhibit null bystander spillover, testing non-cell-autonomous immune remodeling and inter-clonal interference requires an in vivo tumor immune perturbation screen. We turn next to Dhainaut Perturb-map MICSSS and Visium.
 
 ---
 
 # In Vivo Perturb-map Lung Tumors: Paired Mouse Radial Totals & 3-Mouse Visium Audit (`Fig. 5`)
+
+**Rationale / Thought:** In Perturb-map lung adenocarcinoma, tumor clones carrying distinct gene knockouts (*Socs1*, *Tgfbr2*, *B2m*, plus *F8* off-target controls) grow side by side in intact mouse lungs (`8` mice, `41` lobes, `2,192` lesions). We inspect (1) intratumoral and exterior host-ring ($1.0 R\text{--}1.1 R$) contrasts with mouse-clustered $t_7$ CIs and leave-one-mouse-out (LOMO) bands, (2) paired within-mouse `CD4 + CD8` radial profiles from core (`0.1R`) to host parenchyma (`1.1R`), (3) degree-standardized Hájek inter-clonal spillover within `75 um` and `125 um`, and (4) official GEO `GSE193460` section-to-mouse provenance on paired Visium sections.
 
 ```{r perturbmap-analysis, fig.height=7.4, fig.width=10.5}
 map_cl  <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/perturbmap_8mouse_clonal_and_exterior_ring.csv"), show_col_types = FALSE)
@@ -189,7 +216,7 @@ p_cl <- ggplot(map_key, aes(x = theta_sd, y = fct_rev(contrast_lbl), color = kno
   geom_errorbarh(aes(xmin = lomo_min, xmax = lomo_max), height = 0.0, linewidth = 2.0, alpha = 0.45) +
   geom_point(size = 2.6) +
   scale_color_manual(values = c("Socs1" = TEAL, "Tgfbr2" = RED, "B2m" = NAVY)) +
-  labs(title = "Clonal & host-ring contrasts (95% CI + LOMO)", x = "Contrast vs. F8 control (SD)", y = NULL, color = NULL)
+  labs(title = "Clonal and host-ring contrasts (95% CI and LOMO)", x = "Contrast vs. F8 control (SD)", y = NULL, color = NULL)
 
 rad_tot <- map_rad |>
   filter(marker == "TotalT", gene %in% c("F8", "Tgfbr2", "Socs1", "B2m")) |>
@@ -204,8 +231,8 @@ p_rad <- ggplot(rad_tot, aes(x = win_num, y = mouse_mean, color = gene, fill = g
   scale_color_manual(values = c("F8" = GRAY, "Tgfbr2" = RED, "Socs1" = TEAL, "B2m" = NAVY)) +
   scale_fill_manual(values = c("F8" = GRAY, "Tgfbr2" = RED, "Socs1" = TEAL, "B2m" = NAVY)) +
   scale_x_continuous(breaks = c(0.2, 0.5, 0.8, 1.0, 1.1), labels = c("0.2R", "0.5R", "0.8R", "Edge", "1.1R")) +
-  labs(title = "Paired within-mouse CD4+ + CD8+ density (+/-1 mouse SEM)",
-       x = "Radial shell", y = "Host T density (per 10^4 px^2)", color = NULL, fill = NULL)
+  labs(title = "Paired within-mouse CD4+ + CD8+ radial profiles",
+       x = "Normalized radial shell", y = "Host T-cell density (per 10^4 px^2)", color = NULL, fill = NULL)
 
 sp_plot <- bind_rows(
   map_sp |> filter(outcome %in% c("intratumoral_TotalT_density", "intratumoral_CD4_density")) |>
@@ -222,15 +249,27 @@ p_sp <- ggplot(sp_plot, aes(x = Est, y = fct_rev(Label), color = Kind)) +
   geom_errorbarh(aes(xmin = Lo, xmax = Hi), height = 0.25) +
   geom_point(size = 2.6) +
   scale_color_manual(values = c("MICSSS spillover" = RED, "Visium exp. (LOMO)" = TEAL, "Visium DML (LOMO)" = NAVY)) +
-  labs(title = "MICSSS spillover (95% CI) & descriptive Visium contrasts (LOMO ranges)",
-       x = "Standardized contrast or slope", y = NULL, color = NULL)
+  labs(title = "MICSSS inter-clonal spillover and Visium perilesional contrasts",
+       x = "Standardized contrast or slope (SD)", y = NULL, color = NULL)
 
 tagged((p_cl + p_rad) / p_sp)
 ```
 
+**What do we see?**
+
+- **Opposite non-cell-autonomous immune remodeling across all 8 mice:** Relative to lobe-matched *F8* controls, *Socs1* KO elevates exterior host $\text{CD8}^+$ (`+0.284 SD`) and total T cells (`+0.267 SD`) alongside intratumoral T-cell enrichment (`+0.297 SD`), whereas *Tgfbr2* KO depletes intratumoral $\text{CD8}^+$ (`-0.456 SD`) and total T cells (`-0.572 SD`) while recruiting an exterior $\text{CD11b}^+$ myeloid cuff (`+0.399 SD`). *B2m* KO lowers intratumoral $\text{CD8}^+$ (`-0.384 SD`) while leaving exterior host $\text{CD8}^+$ unchanged (`+0.001 SD`).
+
+- **Asymmetric inter-clonal spillover:** Receiver clones bordering *Tgfbr2* KO lesions lose intratumoral total T cells within `75 um` (`-0.176 SD`) and $\text{CD4}^+$ T cells within `125 um` (`-0.194 SD`), whereas clones bordering *Socs1* KO lesions show null spillover (`-0.065 SD`).
+
+- **Honest 3-mouse Visium directional check:** Official GEO metadata map `KP_1` and `KP_2` to `mouse_4`, `KP_3` to `mouse_5` (`0` focal *Tgfbr2* islands), and `KP_4` to `mouse_7`. Both focal mice show positive perilesional TGF-$\beta$ induction (`+0.970` and `+2.967 SD`; pooled `+3.71 SD`), agreeing in sign with our 3-mouse grouped observational DML slope (`+0.661 SD`, $P = 0.031$, LOMO `+0.464–+0.789 SD`).
+
+**Decision point:** Having validated gating and spillover on high-coverage imaging screens, we now audit two public sequencing-based spatial CRISPR datasets (Shen Stereo-seq and Baysoy Perturb-DBiT) to check whether sparse sgRNA capture supports control-calibrated inference.
+
 ---
 
 # Sequencing Spatial CRISPR Eligibility Audits (`Extended Data Fig. 1`)
+
+**Rationale / Thought:** Before running any estimator on sequencing-based spatial CRISPR cohorts, we must count how many *clean* control-only pixels or cellbins (carrying a control guide and zero target guides) survive per chip or library.
 
 ```{r dbit-stereoseq-audit, fig.height=4.8, fig.width=10}
 plat_cn <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/extended_data_platform_census.csv"), show_col_types = FALSE)
@@ -239,10 +278,11 @@ dbit_au <- read_csv(file.path(ANA_DIR, "p4_perturbation_platforms/extended_data_
 show_tbl(plat_cn, "Five-cohort spatial CRISPR provenance and eligibility census (Extended Data Fig. 1B).")
 
 db_long <- dbit_au |>
-  select(sg_file, n_spots_any_control_umi, n_spots_clean_single_control) |>
+  select(sg_file, n_spots_any_control_umi, n_control_only_pixels, n_spots_clean_single_control) |>
   pivot_longer(-sg_file, names_to = "Metric", values_to = "Pixels") |>
   mutate(Metric = recode(Metric,
     n_spots_any_control_umi = "Any control sgRNA UMI",
+    n_control_only_pixels = "Control-only pixel",
     n_spots_clean_single_control = "Clean single-control pixel (0 target UMI)"
   ))
 
@@ -251,10 +291,26 @@ ggplot(db_long, aes(x = reorder(sg_file, Pixels), y = Pixels + 0.5, fill = Metri
   geom_hline(yintercept = 10.5, linetype = "dashed", color = RED) +
   coord_flip() +
   scale_y_log10() +
-  scale_fill_manual(values = c("Any control sgRNA UMI" = ORANGE, "Clean single-control pixel (0 target UMI)" = NAVY)) +
-  labs(title = "Perturb-DBiT (GSE319277): Control-pixel attrition across 14 files",
+  scale_fill_manual(values = c("Any control sgRNA UMI" = ORANGE, "Control-only pixel" = TEAL, "Clean single-control pixel (0 target UMI)" = NAVY)) +
+  labs(title = "Perturb-DBiT (GSE319277): Control-pixel counts across 14 files",
        x = NULL, y = "Spatial pixel count (+0.5, log10 scale; floor = 10)", fill = NULL)
+
+step04_out <- list(
+  pm_sweep = py$pm_sweep,
+  map_cl = map_cl,
+  map_sp = map_sp,
+  map_vis = map_vis,
+  dbit_au = dbit_au
+)
+saveRDS(step04_out, file.path(DERIVED_DIR, "step04_crispr_calibration.rds"))
+cat("Saved stage-4 artifact: results/derived/step04_crispr_calibration.rds\n")
 ```
+
+**What do we see?**
+
+- **Automatic abstention on sparse-control sequencing screens:** In Shen brain Spatial Perturb-seq (`229,775` cellbins), `1.6%` sgRNA capture leaves fewer than `10` safe-harbor controls on two of three chips. In Baysoy Perturb-DBiT (`32,079` sgRNA-positive pixels across `14` libraries), only `0–8` clean control-only pixels remain per library, falling below the `10`-control floor and triggering automatic abstention.
+
+**Decision point:** With all five spatial CRISPR cohorts audited and saved to `step04_crispr_calibration.rds`, we proceed to Report `05` to apply the complete `SpatialCausal` workflow across four human carcinoma atlases and verify every headline manuscript number programmatically.
 
 ---
 

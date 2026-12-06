@@ -1,0 +1,17 @@
+gene,run,n_gate_hepatocytes,target,controls
+Hnrnpu,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,13,7
+Hnrnpu,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,157,801
+Letm1,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,0,7
+Letm1,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,36,801
+Lgr4,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,16,7
+Lgr4,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,60,801
+Polr2l,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,0,7
+Polr2l,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,107,801
+Pten,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,0,7
+Pten,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,75,801
+Sbno1,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,4,7
+Sbno1,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,171,801
+Sf3b6,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,2,7
+Sf3b6,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,119,801
+Spcs3,IE44_240504_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,199,0,7
+Spcs3,IE47_240531_cas9_L7_40X_protein_PL109_PL112_batch2.zarr,14703,16,801

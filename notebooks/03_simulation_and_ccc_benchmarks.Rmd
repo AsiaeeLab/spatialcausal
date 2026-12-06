@@ -1,5 +1,5 @@
 ---
-title: "03. Real-Geometry Eight-World Simulations, Factorial Calibration & CCC Benchmarks"
+title: "03. Real-Geometry Eight-World Simulations, Factorial Calibration & CCC Benchmarks — Disentangling the causal roles of cell state and abundance in spatial omics"
 subtitle: "250-replicate Monte Carlo stress tests (2,000 simulated tissues), factorial W1/W5 calibration, matched RidgeCV comparison, and 240-axis RNA CCC benchmarks"
 author: "Amir Asiaee"
 date: "`r format(Sys.Date(), '%B %d, %Y')`"
@@ -40,7 +40,8 @@ suppressPackageStartupMessages({
 })
 
 DEPOSIT_ROOT <- resolve_deposit_root(required_dirs = c("analyses", "package"))
-ANA_DIR <- file.path(DEPOSIT_ROOT, "analyses")
+ANA_DIR      <- file.path(DEPOSIT_ROOT, "analyses")
+DERIVED_DIR  <- resolve_derived_dir(DEPOSIT_ROOT)
 
 NAVY   <- "#1B4F72"
 ORANGE <- "#E67E22"
@@ -93,19 +94,32 @@ import pandas as pd
 
 ---
 
-# Executive Summary
+# Executive Summary & Stage-2 Chain Check
 
-This report evaluates `SpatialCausal v2.1` across `250` Monte Carlo replicates per world (`2,000` simulated tissues on `100,984` real Xenium coordinates; `14,360` eligible receivers), directly comparing against a matched composition-adjusted `RidgeCV` baseline (`Matched_Ridge_SameTarget`) and `Matched_OLS_SameTarget` on identical ring exposures, composition covariates, contact controls, and shifted macro-block variance estimation:
+Ground-truth causal slopes are unobserved in human tumors. To test finite-sample coverage, null error control, and structural failure boundaries, we evaluate `SpatialCausal` across `2,000` simulated tissues (`250` replicates $\times$ `8` worlds) built on real cell coordinates from a $3.8\,\text{mm} \times 3.8\,\text{mm}$ Xenium RCC #1 subregion (`100,984` cells; `14,360` eligible receivers per tissue), then benchmark RNA-only `SpatialCausal` head-to-head against native `CellChat`, `LIANA+`, `SpatialDM`, and `COMMOT` across `240` shared ligand-receptor candidates and a `9`-axis bleed decoy panel.
 
-1. **Factorial calibration resolution of W1 (`76.3%` -> `93.2%`):** Separating split geometry (`Buffered_Strip_1D` vs `Buffered_Interleaved_2D`), nuisance regularization (`Raw_Tree_HGBT` vs `CV_Stacked_Linear_HGBT` vs `CV_Ridge` vs `Matched_RidgeCV`), and variance estimation (`cell_iid` vs `single_grid` vs `shifted_blocks`) demonstrates that tree-based nuisances tuned by cell-level loss overfit spatially correlated covariates across the `200 um` purge moat (`bias = -0.0069` to `-0.0092`, `77.6%`–`84.0%` coverage). Using buffered cross-validated ridge DML (`SpatialCausal_Buffered_CVRidge`: `mean = 0.2499`, `bias = -0.0001`, `RMSE = 0.0079`) with shifted macro-block SEs restores `93.2%` CI coverage in `W1` (`96.0%` for `Matched_Ridge_SameTarget`, `95.2%` for `Oracle_NoSplit`) and `94.0%` in `W5`, while propagating first-stage $\mathrm{SE}(\hat{\Delta}_g)$ improves `W7` (`84.0%` vs `79.6%` legacy).
+**Rationale / Thought:** First we verify that Report `02` completed all live package checks (`step02_package_checks.rds`) before loading the 8-world simulation outputs.
 
-2. **Common-scale vs. subset-scale collider decomposition in `W5`:** Exporting raw slopes, full-cohort exposure SDs, and within-subset exposure SDs shows that restricting to zero-contact cells drops the slope from `0.2500` to `0.0597` on the common full-cohort SD scale (`76.1%` genuine selection-collider bias) and `0.0545` on the within-subset SD scale (`2.1` percentage points from `8.9%` exposure-SD compression).
+```{r chain-from-step02}
+step02_path <- file.path(DERIVED_DIR, "step02_package_checks.rds")
+stopifnot(file.exists(step02_path))
+step02 <- readRDS(step02_path)
+stopifnot(isTRUE(step02$all_checks_passed))
+cat(sprintf("Loaded stage-2 artifact: %d/%d live package checks passed.\n",
+            sum(step02$live_checks$Passed), nrow(step02$live_checks)))
+```
 
-3. **Transparent abstention and unmeasured-field limits:** In `W6` (batch-confounded weak surrogate), gated SpatialCausal abstains in `249/250` (`99.6%`) replicates (`0/250 = 0.0%` issued false calls vs `86.4%` ungated). In `W8` ($20\,\mu\text{m}$ unmeasured paracrine-scale Gaussian field), all observational ring estimators exhibit `100%` false calls as formalized by Proposition 2.
+**What do we see?**
+
+- All `7/7` live `spatialcausal` interface and abstention-gate checks from Report `02` passed.
+
+**Decision point:** We now inspect the full 8-world real-geometry simulation table (`W1`–`W8`) and plot replicate distributions, interval coverage, and null false-call rates.
 
 ---
 
 # Eight-World Real-Geometry Simulation Benchmark (`W1`–`W8`, `250` Replicates/World)
+
+**Rationale / Thought:** Each world isolates one failure mode of spatial omics inference on real Xenium geometry: positive signaling (`W1`), spatial homophily null (`W2`), abundance-only null (`W3`), $0\text{--}15\,\mu\text{m}$ lateral bleed (`W4`), post-signaling contact-recruitment collider (`W5`), batch-confounded weak-surrogate gating (`W6`), strong-surrogate gating (`W7`), and an unmeasured $20\,\mu\text{m}$ micro-niche field (`W8`). We inspect bias, empirical SD, mean SE, 95% CI coverage, and issued call rates side by side.
 
 ```{r sim-load-and-table}
 sim_sum <- read_csv(file.path(ANA_DIR, "p3_simulation_benchmark/simulation_8worlds_summary.csv"), show_col_types = FALSE)
@@ -125,9 +139,7 @@ show_tbl(
 )
 ```
 
-## Coverage, null false calls, and replicate distributions (`Fig. 3A–B`)
-
-```{r sim-plots, fig.height=8.2, fig.width=10.5}
+```{r sim-plots, fig.height=8.4, fig.width=10.5}
 key_methods <- c("SpatialCausal_Buffered_CVRidge", "SpatialCausal_v2_Buffered", "Matched_Ridge_SameTarget",
                  "Unbuffered_Shuffled_DML", "ContactDrop_Restricted_Ring", "Naive_LR_Score")
 
@@ -147,9 +159,9 @@ p_cov <- ggplot(
 
 required_null_pairs <- tibble::tribble(
   ~world, ~method,
-  "W2_Sharp_Null_Homophily", "SpatialCausal_v2_Buffered",
+  "W2_Sharp_Null_Homophily", "SpatialCausal_Buffered_CVRidge",
   "W2_Sharp_Null_Homophily", "Unbuffered_Shuffled_DML",
-  "W4_Lateral_Contact_Bleed", "SpatialCausal_v2_Buffered",
+  "W4_Lateral_Contact_Bleed", "SpatialCausal_Buffered_CVRidge",
   "W4_Lateral_Contact_Bleed", "Disk_State_NoBleedGuard",
   "W6_Weak_Surrogate_Null", "SpatialCausal_v2_Buffered",
   "W6_Weak_Surrogate_Null", "Ungated_Surrogate_DML"
@@ -159,21 +171,22 @@ if (nrow(missing_null_pairs) > 0) {
   stop("Missing world/method rows in the null-rate plot; inspect method labels.")
 }
 fpr_df <- bind_rows(
-  sim_sum |> filter(world == "W2_Sharp_Null_Homophily", method %in% c("SpatialCausal_v2_Buffered", "Unbuffered_Shuffled_DML")),
-  sim_sum |> filter(world == "W4_Lateral_Contact_Bleed", method %in% c("SpatialCausal_v2_Buffered", "Disk_State_NoBleedGuard")),
+  sim_sum |> filter(world == "W2_Sharp_Null_Homophily", method %in% c("SpatialCausal_Buffered_CVRidge", "Unbuffered_Shuffled_DML")),
+  sim_sum |> filter(world == "W4_Lateral_Contact_Bleed", method %in% c("SpatialCausal_Buffered_CVRidge", "Disk_State_NoBleedGuard")),
   sim_sum |> filter(world == "W6_Weak_Surrogate_Null", method %in% c("SpatialCausal_v2_Buffered", "Ungated_Surrogate_DML"))
 ) |>
   mutate(pair_lbl = paste(world, "|", method),
-         retained_label = sprintf("eval %.0f%%", 100 * frac_evaluable))
+         retained_label = sprintf("eval %.1f%%", 100 * frac_evaluable),
+         is_sc = grepl("SpatialCausal", method))
 
-p_fpr <- ggplot(fpr_df, aes(x = 100 * positive_or_false_call_rate, y = fct_rev(pair_lbl), fill = grepl("SpatialCausal_v2", method))) +
+p_fpr <- ggplot(fpr_df, aes(x = 100 * positive_or_false_call_rate, y = fct_rev(pair_lbl), fill = is_sc)) +
   geom_col(width = 0.62) +
   geom_text(aes(label = retained_label), hjust = -0.05, size = 2.8) +
-  scale_x_continuous(limits = c(0, 120)) +
+  scale_x_continuous(limits = c(0, 122)) +
   geom_vline(xintercept = 5, linetype = "dashed", color = RED) +
-  scale_fill_manual(values = c("FALSE" = ORANGE, "TRUE" = NAVY), labels = c("FALSE" = "Unbuffered / Disk / Ungated", "TRUE" = "SpatialCausal v2.1")) +
-  labs(title = "Null false calls and evaluability (alpha = 0.05)",
-       subtitle = "W6 SpatialCausal abstains on all replicates",
+  scale_fill_manual(values = c("FALSE" = ORANGE, "TRUE" = NAVY),
+                    labels = c("FALSE" = "Unbuffered / Disk / Ungated", "TRUE" = "SpatialCausal")) +
+  labs(title = "Null false calls and evaluability across W2, W4, and W6",
        x = "Issued false calls / all replicates (%)", y = NULL, fill = NULL)
 
 p_rep <- ggplot(
@@ -191,9 +204,19 @@ p_rep <- ggplot(
 tagged((p_cov + p_fpr) / p_rep)
 ```
 
+**What do we see?**
+
+- **Calibration recovery in `W1` ($\tau = +0.25$):** Boosted-tree DML (`SpatialCausal_v2_Buffered`) achieves only `77.6%` 95% CI coverage (`bias = -0.0092`), whereas buffered cross-validated ridge DML (`SpatialCausal_Buffered_CVRidge`: `mean = 0.2499`, `RMSE = 0.0079`) restores `93.2%` coverage, closely matching `Matched_Ridge_SameTarget` (`96.0%`, `RMSE = 0.007`). Naive ligand-receptor co-expression (`mean = 0.383`) and conflated exposure (`mean = 0.590`) suffer `0.0%` coverage.
+
+- **Error control in `W2`–`W6` and honest boundary in `W8`:** Physical buffering cuts `W2` homophily false calls from `70.8%` (unbuffered shuffled DML) to `10.8%`; `W3` abundance-only nulls maintain `95.2%` coverage (`4.8%` false calls); outer-ring separation cuts `W4` bleed false calls from `100.0%` (disk state) to `7.6%`; `W6` surrogate gating abstains in `249/250` (`99.6%`) replicates (`0.0%` false calls vs. `86.4%` ungated); and in `W8` ($20\,\mu\text{m}$ unmeasured micro-niche), all observational ring estimators incur `100.0%` false calls, confirming Proposition 2.
+
+**Decision point:** Why did boosted trees undercover in `W1` (`77.6%`), and how much of the `W5` zero-contact slope drop comes from true selection-collider bias versus within-subset SD compression? We dissect both questions in the factorial calibration and `W5` decomposition tables below.
+
 ---
 
 # Factorial Interval Calibration, W5 Common-Scale Accounting & Spatial-Range Grid (`ED Fig. 3A–B`)
+
+**Rationale / Thought:** To isolate *which* component caused `W1` tree undercoverage (split geometry, nuisance learner, or variance estimator), we run a factorial calibration table, inspect the `W5` common-scale vs. subset-scale decomposition, and stress-test spatial correlation length scales $\ell \in \{30, 60, 150, 300\}\,\mu\text{m}$.
 
 ```{r factorial-and-w5}
 show_tbl(
@@ -222,9 +245,21 @@ show_tbl(
 )
 ```
 
+**What do we see?**
+
+- **Why trees undercovered in `W1`:** Histogram gradient-boosted trees overfit spatially correlated $150\,\mu\text{m}$ covariates across the $200\,\mu\text{m}$ moat under cell-level loss, creating a `-0.0092` finite-sample regularization bias that drops coverage to `77.6%` (`84.0%` under 1D strips) despite well-scaled SEs (`se_to_sd_ratio` $\approx 1.0$). Switching to buffered `CV_Ridge` eliminates the bias (`-0.0001`) and restores `93.2%` coverage.
+
+- **Exact `W5` collider accounting:** All-eligible ring estimation recovers `0.251` (`94.0%` coverage). Conditioning on post-signaling contact drops the slope to `0.051`; restricting to zero-contact receivers drops the slope to `0.060` on the common full-cohort SD scale (`76.1%` genuine selection-collider bias) and `0.054` on the within-subset SD scale (`2.1` percentage points from exposure-SD compression).
+
+- **Spatial correlation length-scale grid:** Across $\ell \in \{30, 60, 150, 300\}\,\mu\text{m}$, shifted-block null coverage stays between `88.5%` and `93.5%` (versus `13.0%–69.5%` under cell-independent SEs), while single-slide positive-signaling coverage dips to `79.0%–82.5%` only at $\ell = 300\,\mu\text{m}$, underscoring why multi-donor grouping is preferred whenever multiple specimens exist.
+
+**Decision point:** Having verified finite-sample calibration on simulated tissues, we next compare RNA-only `SpatialCausal` directly against native ligand-receptor communication tools (`CellChat`, `LIANA+`, `SpatialDM`, `COMMOT`) on `240` shared axes and a `9`-axis bleed decoy panel.
+
 ---
 
 # Head-to-Head 240-Axis Native RNA CCC & 9-Axis Bleed Decoy Benchmarks (`Fig. 3C–D`)
+
+**Rationale / Thought:** Existing cell-cell communication (CCC) tools score ligand-receptor co-expression or global transport, which can track sender cell-type abundance and lateral bleed rather than functional state. We benchmark RNA-only `SpatialCausal` against native `CellChat`, `LIANA+`, `SpatialDM`, and `COMMOT` on predicting independent same-cell protein support across `240` shared directed axes, and test whether each estimator rejects cross-lineage leukocyte bleed decoys (`CD8A`, `CD3E`, `CD45`) on tumor epithelial cells.
 
 ```{python ccc-240-check}
 ccc_240 = pd.read_csv(ANA_DIR / "p6_ccc_baselines/native_ccc_240axis_crossplatform_benchmark.csv")
@@ -260,8 +295,26 @@ ggplot(dec_long, aes(x = Abs_Z_cap, y = fct_rev(factor(axis_id, levels = ccc_dec
   geom_vline(xintercept = 3.0, linetype = "dashed", color = RED) +
   geom_point(size = 2.8, position = position_dodge(width = 0.5)) +
   scale_color_manual(values = c("Disk co-expression" = GRAY, "Abundance DML" = ORANGE, "SpatialCausal ring state" = NAVY)) +
-  labs(title = "9-axis signaling vs. bleed decoy panel (|z| capped at 25)", x = "Absolute z-statistic", y = NULL, color = NULL, shape = NULL)
+  labs(title = "Nine-axis signaling vs. bleed decoy panel (|z| capped at 25)", x = "Absolute z-statistic", y = NULL, color = NULL, shape = NULL)
+
+step03_out <- list(
+  sim_sum = sim_sum,
+  fac_cal = fac_cal,
+  w5_dec = w5_dec,
+  ccc_240 = py$ccc_240,
+  ccc_dec = ccc_dec
+)
+saveRDS(step03_out, file.path(DERIVED_DIR, "step03_sim_and_ccc.rds"))
+cat("Saved stage-3 artifact: results/derived/step03_sim_and_ccc.rds\n")
 ```
+
+**What do we see?**
+
+- **240-axis protein support benchmark:** On Xenium RCC #1, RNA-only `SpatialCausal` achieves the highest AUROC (`0.604`) while maintaining threefold lower correlation with raw sender cell-type fraction (`|rho| = 0.161`) than `COMMOT` (`|rho| = 0.479`, `AUROC = 0.575`). `CellChat`, `LIANA+`, and `SpatialDM` score near chance (`0.458–0.504`), and cross-platform zero-shot transfer to CosMx breast remains near chance for all tools (`0.494–0.583`).
+
+- **9-axis bleed decoy separation:** Disk co-expression and abundance DML flag leukocyte bleed decoys alongside interferon targets, whereas `SpatialCausal` ring state detects *CXCL9* (`z = 3.22`) and *CXCL10* (`z = 7.03`) while rejecting all three leukocyte bleed decoys (`|z| <= 1.62`). Residual signal on the tumor `PanCK` decoy (`z = 8.48`) reflects extended carcinoma-nest fluorescence, proving why lineage-negative controls remain mandatory.
+
+**Decision point:** Simulations and CCC benchmarks establish when observational ring estimators are calibrated and where single-snapshot identification stops (`W8`). We save `step03_sim_and_ccc.rds` and move to Report `04` to anchor observational slopes against five real spatial CRISPR perturbation cohorts.
 
 ---
 

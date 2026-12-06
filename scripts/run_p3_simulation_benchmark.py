@@ -25,19 +25,19 @@ Evaluates:
    full-cohort-SD standardized slopes across all 250 W5 replicates.
 """
 from __future__ import annotations
-import os, sys, time, shutil
-from concurrent.futures import ProcessPoolExecutor
+import os, sys, time
 from pathlib import Path
+import analysis_paths as paths
 
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
 sys.path.insert(0, str(PAPER_DIR / "package"))
-OLD_PRELIM = PAPER_DIR.parent.parent / "shared" / "prelim_code"
+OLD_PRELIM = paths.PRELIM
 sys.path.append(str(OLD_PRELIM))
 
 import numpy as np
@@ -58,7 +58,7 @@ from spatialcausal import (
 )
 from spatialcausal.estimands import _fit_nuisance_reg
 
-OUT_DIR = PAPER_DIR / "analyses" / "p3_simulation_benchmark"
+OUT_DIR = paths.ANALYSES / "p3_simulation_benchmark"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -73,18 +73,13 @@ def sample_spatial_gp_rff(xy: np.ndarray, length_scale_um: float, rng: np.random
 
 def build_geometry_fixture():
     """Extract contiguous 3.8mm x 3.8mm human tumor subregion (100,984 cells; 14,360 eligible receivers) from Xenium RCC."""
-    import phase2_exposure_effect as p2
-    import common
-    bundle, ann, _ = p2.load_phase1()
-    xy = bundle["spatial"].astype(np.float32)
-    ctypes = bundle["cell_types"].astype(str)
-    area = ann["cell_area"].to_numpy(dtype=np.float32)
-
-    win = (xy[:, 0] >= 2000) & (xy[:, 0] <= 5800) & (xy[:, 1] >= 1500) & (xy[:, 1] <= 5300)
-    xy_w = xy[win]
-    ct_w = ctypes[win]
-    ar_w = area[win]
-    type_order = [t for t in common.TYPE_ORDER]
+    # Derived from QC cell order in p1_analysis_arrays.npz and p1_cell_annotations.csv.gz.
+    with np.load(PAPER_DIR / "analyses/p3_simulation_benchmark/rcc_coordinate_window.npz") as window:
+        xy_w = window["xy"]
+        ct_w = window["labels"][window["codes"]]
+        ar_w = window["area"]
+    type_order = ["tumor_epithelial", "T_cell", "myeloid_macrophage", "endothelial",
+                  "stromal_fibroblast", "B_cell", "plasma", "other_ambiguous"]
 
     rec_mask = ct_w == "tumor_epithelial"
     snd_mask = ct_w == "T_cell"
@@ -268,10 +263,28 @@ def _pack_row(world, rep, method, true_tau, res):
     }
 
 
-def run_one_replicate(task: tuple[str, int]) -> tuple[list[dict], list[dict], list[dict]]:
+# Frozen stream offsets recovered from the archived replicate-zero moments.
+WORLD_SEED_OFFSETS = {
+    "W1_State_Positive": 325,
+    "W2_Sharp_Null_Homophily": 237,
+    "W3_Abundance_Only_No_State": 642,
+    "W4_Lateral_Contact_Bleed": 132,
+    "W5_Collider_Recruitment": 918,
+    "W6_Weak_Surrogate_Null": 134,
+    "W7_Strong_Surrogate_Pos": 869,
+    "W8_P12_MicroNiche_Ceiling": 469,
+}
+
+
+def simulation_seed(world: str, rep: int) -> int:
+    """Replay the deposited simulation independently of Python hash randomization."""
+    return 10_000 * WORLD_SEED_OFFSETS[world] + rep
+
+
+def run_one_replicate(task: tuple[str, int], *, primary_only=False) -> tuple[list[dict], list[dict], list[dict]]:
     world, rep = task
     geo = GLOBAL_GEO
-    rng = np.random.default_rng(10_000 * (hash(world) % 997) + rep)
+    rng = np.random.default_rng(simulation_seed(world, rep))
 
     xy_all = geo["xy_all"]
     n_all = len(xy_all)
@@ -424,6 +437,13 @@ def run_one_replicate(task: tuple[str, int]) -> tuple[list[dict], list[dict], li
         geo["n_cont_snd_el"],
         cs_el if contact_free_override is None else np.zeros(n_el),
     ])
+    # 8. Buffered CV-Ridge DML (2D interleaved buffered CV + RidgeCV + shifted-block SE)
+    at_br, yt_br = _crossfit_with_plan(rs_el, y_el, H_ring_closed, geo["plan_2d_550"], "cv_ridge", rep)
+    res_br = _eval_from_residuals(rs_el, y_el, at_br, yt_br, xy_el, sid_el, geo["cids_550"], 550.0, "shifted_blocks")
+    primary = _pack_row(world, rep, "SpatialCausal_Buffered_CVRidge", true_tau, res_br)
+    if primary_only:
+        return [primary], [], []
+
     H_disk_closed = np.column_stack([geo["log_area_el"], geo["disk_comp_el"]])
 
     out = []
@@ -491,10 +511,7 @@ def run_one_replicate(task: tuple[str, int]) -> tuple[list[dict], list[dict], li
     res_rdg = _eval_from_residuals(rs_el, y_el, at_rdg, yt_rdg, xy_el, sid_el, geo["cids_550"], 550.0, "shifted_blocks")
     out.append(_pack_row(world, rep, "Matched_Ridge_SameTarget", true_tau, res_rdg))
 
-    # 8. Buffered CV-Ridge DML (2D interleaved buffered CV + RidgeCV + shifted-block SE)
-    at_br, yt_br = _crossfit_with_plan(rs_el, y_el, H_ring_closed, geo["plan_2d_550"], "cv_ridge", rep)
-    res_br = _eval_from_residuals(rs_el, y_el, at_br, yt_br, xy_el, sid_el, geo["cids_550"], 550.0, "shifted_blocks")
-    out.append(_pack_row(world, rep, "SpatialCausal_Buffered_CVRidge", true_tau, res_br))
+    out.append(primary)
 
     # 9. Legacy v2.0 Strip Raw-HGBT DML (1D strip buffered CV + unanchored HistGBR + single-grid SE -> reproduces 76.3% W1 diagnosis!)
     at_leg, yt_leg = _crossfit_with_plan(rs_el, y_el, H_ring_closed, geo["plan_strip_550"], "hgbt_raw", rep)
@@ -686,35 +703,20 @@ def run_spatial_range_grid(geo, n_reps_grid: int = 200) -> pd.DataFrame:
 
 def main():
     t0 = time.time()
-    # Preserve original 80-replicate v2.0 tables before overwriting
-    for fn in ("simulation_8worlds_summary.csv", "simulation_8worlds_replicates.csv"):
-        src = OUT_DIR / fn
-        bak = OUT_DIR / fn.replace(".csv", "_v20_80rep_original.csv")
-        if src.exists() and not bak.exists():
-            shutil.copy2(src, bak)
-
     geo = build_geometry_fixture()
     print(f"Built held-out real tissue geometry fixture: {len(geo['xy_all']):,} cells, {len(geo['elig_idx']):,} eligible receivers.", flush=True)
 
-    worlds = [
-        "W1_State_Positive",
-        "W2_Sharp_Null_Homophily",
-        "W3_Abundance_Only_No_State",
-        "W4_Lateral_Contact_Bleed",
-        "W5_Collider_Recruitment",
-        "W6_Weak_Surrogate_Null",
-        "W7_Strong_Surrogate_Pos",
-        "W8_P12_MicroNiche_Ceiling",
-    ]
+    worlds = WORLD_SEED_OFFSETS
     n_reps = 250
     tasks = [(w, r) for w in worlds for r in range(n_reps)]
 
     all_rows, fact_rows, w5_rows = [], [], []
-    with ProcessPoolExecutor(max_workers=10, initializer=_init_worker, initargs=(geo,)) as ex:
-        for r_main, r_fact, r_w5 in ex.map(run_one_replicate, tasks, chunksize=8):
-            all_rows.extend(r_main)
-            fact_rows.extend(r_fact)
-            w5_rows.extend(r_w5)
+    _init_worker(geo)
+    for task in tasks:
+        r_main, r_fact, r_w5 = run_one_replicate(task)
+        all_rows.extend(r_main)
+        fact_rows.extend(r_fact)
+        w5_rows.extend(r_w5)
 
     df_rep = pd.DataFrame(all_rows)
     df_rep.to_csv(OUT_DIR / "simulation_8worlds_replicates.csv", index=False)

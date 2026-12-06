@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Programmatic numerical verification of Supplementary Information (and Main Manuscript) against `analyses/`.
 
-Every key quantitative number reported across Supplementary Notes 1–4, Tables S1–S8, and (when `--main-tex`
-is provided) `main.tex` is recomputed/loaded directly from the machine-readable CSV/JSON archives in `analyses/`
-and checked for exact formatted presence or numerical consistency.
+Checks archived numerical invariants, selected manuscript tokens, and every result row in Table S8.
 """
 from __future__ import annotations
 
@@ -26,8 +24,10 @@ def check_substrings(tex_label: str, tex: str, required_tokens: list[tuple[str, 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    root = Path(__file__).resolve().parent.parent
+    paper = root if (root / "manuscript").exists() else root.parent
     ap.add_argument("--analyses-dir", type=Path, default=Path(__file__).resolve().parent.parent / "analyses")
-    ap.add_argument("--supp-tex", type=Path, default=Path(__file__).resolve().parent.parent / "manuscript" / "supplementary_information.tex")
+    ap.add_argument("--supp-tex", type=Path, default=paper / "manuscript" / "supplementary_information.tex")
     ap.add_argument("--main-tex", type=Path, default=None)
     args = ap.parse_args()
 
@@ -73,8 +73,10 @@ def main() -> int:
     assert int(rep_prov["discovery_specimen"]["num_cells_xoa_raw"]) - int(rep_prov["discovery_specimen"]["num_cells_nonempty_h5ad"]) == 306
     assert int(rep_prov["replication_specimen"]["num_cells_xoa_raw"]) == 690322
     assert int(rep_prov["replication_specimen"]["num_cells_qc_pass_tc10"]) == 630355
-    assert bool(rep_prov["replication_specimen"]["donor_independence_verified"])
-    checked.append("[PASS] Archive invariant: Xenium RCC #1 (465,534 - 306 = 465,228 -> 453,618) & ccRCC #2 (690,322 -> 630,355) independent")
+    assert rep_prov["replication_specimen"]["distinct_experiment_uuids"]
+    assert rep_prov["replication_specimen"]["experiment_uuid"] != rep_prov["discovery_specimen"]["experiment_uuid"]
+    assert not rep_prov["replication_specimen"]["patient_identifiers_available"]
+    checked.append("[PASS] Archive invariant: Xenium RCC #1 (465,534 - 306 = 465,228 -> 453,618) & ccRCC #2 (690,322 -> 630,355), distinct experiment UUIDs")
 
     assert int(pm_gu["n_ntc_total"]) == 50 and int(pm_gu["n_ntc_eligible"]) == 15 and int(pm_gu["n_ntc_passed"]) == 0
     assert int(pm_gu["n_blanks_total"]) == 53 and int(pm_gu["n_blanks_eligible"]) == 0
@@ -98,9 +100,6 @@ def main() -> int:
     checked.append(f"[PASS] Archive invariant: 8-world simulation n_reps={int(w1_cvr['n_reps'])}, W1 CVRidge cov={w1_cvr['coverage_95']*100:.1f}%, boosted cov={w1_v2['coverage_95']*100:.1f}%")
 
     # 3. Verify exact formatted tokens inside `supplementary_information.tex`
-    rep_hl_endo = rep_jd[(rep_jd["estimator"] == "SpatialCausal_Buffered_DML") & (rep_jd["displaced_reference"] == "endothelial") & (rep_jd["outcome"] == "HLA-DR_prot")].iloc[0]
-    rep_s1_hl = rep_s[(rep_s["specification"] == "S1_Locked_Primary_AllEligible") & (rep_s["outcome"] == "HLA-DR_prot")].iloc[0]
-    rep_s7_hl = rep_s[(rep_s["specification"] == "S7_Boundary_Guard_75um_FullRing") & (rep_s["outcome"] == "HLA-DR_prot")].iloc[0]
     hksj = crc_meta["IDO-1_prot_state_hksj_sensitivity"]
     vis0 = map_vis.iloc[0]
     w5_z = w5_dec.set_index("specification").loc["Zero_Contact_Restricted_Subset"]
@@ -111,9 +110,6 @@ def main() -> int:
         ("Replication ccRCC XOA raw cells", "690,322"),
         ("Replication ccRCC QC cells", "630,355"),
         ("Replication ccRCC eligible receivers", "35,187"),
-        ("Replication ccRCC joint HLA-DR state (endo)", f"{rep_hl_endo['beta_state_1sd']:.4f}".rstrip("0").rstrip(".") if f"{rep_hl_endo['beta_state_1sd']:.3f}" not in supp_tex else f"{rep_hl_endo['beta_state_1sd']:.3f}"),
-        ("Replication ccRCC S1 primary HLA-DR", f"{rep_s1_hl['slope_1sd']:.3f}"),
-        ("Replication ccRCC S7 75-um guard HLA-DR", f"{rep_s7_hl['slope_1sd']:.3f}"),
         ("Simulation replicate count per world", str(int(w1_cvr["n_reps"]))),
         ("Simulation W1 Buffered CV-Ridge coverage", f"{w1_cvr['coverage_95']*100:.1f}"),
         ("Simulation W1 Buffered Boosted coverage", f"{w1_v2['coverage_95']*100:.1f}"),
@@ -129,9 +125,78 @@ def main() -> int:
         ("CRC HKSJ IDO-1 SE", f"{hksj['hksj_se']:.4f}" if f"{hksj['hksj_se']:.4f}" in supp_tex else f"{hksj['hksj_se']:.3f}"),
         ("240-axis RNA gate Xenium AUROC", f"{ccc_240.loc[ccc_240['method'].str.startswith('SpatialCausal_RNA_Gate'), 'within_xenium_auroc'].iloc[0]:.4f}"),
     ]
+    from manuscript_table_rows import s8_rows
+    # Scope to the S8 data rows: the same number elsewhere cannot validate a stale table.
+    first_cell = "Joint DML (endothelial ref.) &"
+    assert supp_tex.count(first_cell) == 1, "Missing or duplicate S8 primary row"
+    s8 = supp_tex[supp_tex.index(first_cell):].split(r"\bottomrule", 1)[0]
+    check_substrings("S8 table cells", s8, [(" / ".join(row.split(" & ")[:2]), row)
+                                           for row in s8_rows(ana)], failures, checked)
+    reps = pd.read_csv(ana / "p3_simulation_benchmark/simulation_8worlds_replicates.csv")
+    issued = reps[reps.evaluable]
+    covered = (issued.ci_low <= issued.true_tau) & (issued.true_tau <= issued.ci_high)
+    assert np.array_equal(covered.to_numpy(), issued.covered.astype(str).eq("True").to_numpy())
+    w2 = pd.read_csv(ana / "p3_simulation_benchmark/w2_exact_calibration.csv").iloc[0]
+    from scipy import stats
+    assert w2.calls == 27 and w2.n == 250
+    assert np.isclose(w2.p_exact, stats.binomtest(27,250,.05).pvalue, atol=1e-13)
+    fac = pd.read_csv(ana / "p3_simulation_benchmark/w2_factorial_attribution.csv")
+    assert fac.calls.tolist() == [177,26,24,31]
+    null = pd.read_csv(ana / "p3_simulation_benchmark/paired_null_replicates.csv")
+    assert null.groupby("null").size().eq(100).all()
+    assert null[null.null=="W2 shared 150 um"].false_call.all()
+    checked.append(f"[PASS] {len(issued)} interval flags, W2 exact binomial, factorial contrasts and shared-field null")
+
+    f = pd.read_csv(ana / "p5_multidonor_crc_codex/crc_codex_per_patient_forest.csv")
+    assert np.array_equal(f.evaluable_patient, f["IDO-1_prot_state_beta"].notna())
+    assert f.grid_evaluable.sum() == 0 and f.evaluable_patient.sum() == 23
+    assert (f["IDO-1_prot_state_beta"]>0).sum()==21 and (f["PD-L1_prot_state_beta"]>0).sum()==11
+    assert abs(hksj["hksj_t_pval"]-7.65606e-5)<1e-9
+    assert abs(crc_meta["PD-L1_prot_state_hksj_sensitivity"]["hksj_t_pval"]-.267587)<1e-5
+    within = pd.read_csv(ana / "p5_multidonor_crc_codex/crc_joint_within_core_sensitivity.csv")
+    targets = within[within.within_core & within.bleed_adjusted & (within.inner_um==15)].set_index("outcome")
+    assert targets.loc["PD-L1_prot","low"] < 0 < targets.loc["PD-L1_prot","high"]
+    assert within[within.outcome=="IDO-1_prot"].low.min()>0
+    checked.append("[PASS] CRC per-donor evaluability, signs, HKSJ and within-core sensitivities")
+
+    platforms = ana / "p4_perturbation_platforms"
+    db = pd.read_csv(platforms / "extended_data_perturb_dbit_control_audit.csv")
+    assert len(db)==14 and db.n_spots_with_sgRNA.sum()==17547 and db.n_control_only_pixels.sum()==77
+    ep = db[db.sg_file.str.startswith("GSM9514746")].iloc[0]
+    assert (ep.n_spots_with_sgRNA,ep.n_control_only_pixels,ep.n_spots_clean_single_control)==(2218,56,39)
+    assert np.allclose(map_sp.bh_q_16, stats.false_discovery_control(map_sp.ri_pval_clone_perm))
+    swaps = pd.read_csv(platforms / "perturbmap_spillover_label_randomization.csv")
+    assert np.allclose(swaps.p, (swaps.exceedances+1)/(swaps.permutations+1))
+    assert np.allclose(swaps[swaps.test=="Tgfbr2 minus Socs1"].p,[.396,.1995])
+    checked.append("[PASS] Per-library pixel census, 16-test BH family and within-lobe swaps")
+
+    from sklearn.metrics import roc_auc_score
+    candidates = pd.read_csv(ana / "p6_ccc_baselines/ccc_geometry_candidate_scores.csv")
+    labels = pd.read_csv(ana / "ccc_baselines_inputs/pVf_survival_labels_xenium.csv")
+    x = candidates[candidates.platform=="xenium"].merge(labels,on="candidate", validate="m:1")
+    disk = x[x.inner_um==0]
+    ring = x[x.inner_um==15]
+    assert len(disk)==len(ring)==240 and np.allclose(disk.observed_rho,disk.observed_spearman,atol=1e-5,rtol=0)
+    ring_auc = roc_auc_score(ring.protein_supported,ring.score)
+    assert round(ring_auc,4)==ccc_240.loc[ccc_240.method.str.contains("um ring"),"within_xenium_auroc"].item()
+    a = rcc_ab[rcc_ab.outcome=="HLA-DR_prot"].set_index("shift_estimator")
+    assert a.loc["matched_ridge","dml_1sd_effect"] != rcc_ab[
+        rcc_ab.ablation_arm.str.startswith("A4") & (rcc_ab.outcome=="HLA-DR_prot")].dml_1sd_effect.item()
+    checked.append("[PASS] 240 cell-derived disk correlations, true-ring AUROC and distinct A5 estimator")
+    fresh = pd.read_csv(platforms / "perturbmap_spillover_label_randomization.csv")
+    assert fresh.exceedances.tolist() == [85,1243,791,59,544,398]
+    assert np.allclose(fresh.p, (fresh.exceedances+1)/(fresh.permutations+1))
+    paired = null.groupby("null").false_call.sum()
+    assert [paired[f"W4 {strength}% tail 15-{radius} um"] for radius in (25,30) for strength in (10,20)] == [33,91,53,98]
+    check_substrings("supplementary data rows", supp_tex, [
+        ("DBiT single-control floor in S5", "DBiT: 13/14 files $<10$"),
+        ("Spillover genotypes in S5", "$P=0.396/0.200$"),
+        ("True-ring AUROC in S3", r"15--75 $\mu$m ring & -- & 0.5711"),
+        ("W6 issued denominator in S3", "$0/1$ issued"),
+    ], failures, checked)
     check_substrings("supplement", supp_tex, supp_tokens, failures, checked)
 
-    if args.main_tex is not None and args.main_tex.exists():
+    if args.main_tex is not None:
         mtex = args.main_tex.read_text(encoding="utf-8")
         main_tokens = [
             ("690,322-cell 2nd ccRCC specimen", "690,322"),

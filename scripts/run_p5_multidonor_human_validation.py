@@ -18,11 +18,12 @@ from __future__ import annotations
 import os, sys, json, time
 from dataclasses import replace
 from pathlib import Path
+import analysis_paths as paths
 
-os.environ.setdefault("OMP_NUM_THREADS", "6")
-os.environ.setdefault("MKL_NUM_THREADS", "6")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "6")
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
@@ -39,7 +40,7 @@ from spatialcausal import (
     fit_trimmed_quantile_aipw,
 )
 
-OUT_DIR = PAPER_DIR / "analyses" / "p5_multidonor_crc_codex"
+OUT_DIR = paths.ANALYSES / "p5_multidonor_crc_codex"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 UM_PER_PX = 0.377442  # Keyence BZ-X710 20x CODEX physical pixel calibration (Schurch et al., Cell 2020)
@@ -95,9 +96,65 @@ def dersimonian_laird(betas: np.ndarray, ses: np.ndarray) -> dict:
     }
 
 
+def hksj_random_effects(betas: np.ndarray, ses: np.ndarray) -> dict:
+    """Hartung-Knapp-Sidik-Jonkman small-sample random-effects meta-analysis sensitivity."""
+    ok = np.isfinite(betas) & np.isfinite(ses) & (ses > 1e-6)
+    b, s = betas[ok], ses[ok]
+    k = len(b)
+    if k < 2:
+        return {"k_donors": k}
+    w_fe = 1.0 / (s ** 2)
+    mu_fe = float(np.sum(w_fe * b) / np.sum(w_fe))
+    Q = float(np.sum(w_fe * (b - mu_fe) ** 2))
+    c_denom = float(np.sum(w_fe) - np.sum(w_fe ** 2) / np.sum(w_fe))
+    tau2_dl = max(0.0, (Q - (k - 1)) / max(c_denom, 1e-10))
+    w_re = 1.0 / (s ** 2 + tau2_dl)
+    mu_re = float(np.sum(w_re * b) / np.sum(w_re))
+    q_hksj = float(np.sum(w_re * ((b - mu_re) ** 2)) / max(k - 1, 1))
+    se_hksj = float(np.sqrt(max(q_hksj, 1e-12) / np.sum(w_re)))
+    t_crit = float(stats.t.ppf(0.975, df=max(k - 1, 1)))
+    pval_hksj = float(2.0 * stats.t.sf(abs(mu_re) / max(se_hksj, 1e-12), df=max(k - 1, 1)))
+    return {
+        "k_donors": int(k),
+        "re_mean": mu_re,
+        "hksj_se": se_hksj,
+        "hksj_ci_low": mu_re - t_crit * se_hksj,
+        "hksj_ci_high": mu_re + t_crit * se_hksj,
+        "hksj_t_pval": pval_hksj,
+    }
+
+
+def heldout_delta_r2(y: np.ndarray, state_exp: np.ndarray, H_comp: np.ndarray, cv_folds: list[tuple[np.ndarray, np.ndarray]]) -> dict:
+    """Compute held-out R^2 of composition-only vs composition+state (both RidgeCV and CV-stacked HGBT)."""
+    oof_comp_r = np.zeros_like(y)
+    oof_full_r = np.zeros_like(y)
+    oof_comp_g = np.zeros_like(y)
+    oof_full_g = np.zeros_like(y)
+    X_plus = np.column_stack([H_comp, state_exp])
+    from spatialcausal.estimands import _fit_nuisance_reg
+    for fid, (tr, te) in enumerate(cv_folds):
+        oof_comp_r[te] = _fit_nuisance_reg(H_comp[tr], y[tr], H_comp[te], "cv_ridge", fid)
+        oof_full_r[te] = _fit_nuisance_reg(X_plus[tr], y[tr], X_plus[te], "cv_ridge", fid)
+        oof_comp_g[te] = _fit_nuisance_reg(H_comp[tr], y[tr], H_comp[te], "hgbt", 50 + fid)
+        oof_full_g[te] = _fit_nuisance_reg(X_plus[tr], y[tr], X_plus[te], "hgbt", 50 + fid)
+    tot_var = float(np.var(y, ddof=1))
+    r2_cr = 1.0 - float(np.mean((y - oof_comp_r) ** 2)) / tot_var
+    r2_fr = 1.0 - float(np.mean((y - oof_full_r) ** 2)) / tot_var
+    r2_cg = 1.0 - float(np.mean((y - oof_comp_g) ** 2)) / tot_var
+    r2_fg = 1.0 - float(np.mean((y - oof_full_g) ** 2)) / tot_var
+    return {
+        "oof_r2_comp_ridge": round(r2_cr, 5),
+        "oof_r2_comp_plus_state_ridge": round(r2_fr, 5),
+        "delta_oof_r2_state_ridge": round(r2_fr - r2_cr, 5),
+        "oof_r2_comp_hgbt": round(r2_cg, 5),
+        "oof_r2_comp_plus_state_hgbt": round(r2_fg, 5),
+        "delta_oof_r2_state_hgbt": round(r2_fg - r2_cg, 5),
+    }
+
+
 def main():
     t0 = time.time()
-    csv_path = PAPER_DIR / "data" / "crc_codex_schurch" / "CRC_clusters_neighborhoods_markers.csv"
+    csv_path = paths.DATA / "crc_codex_schurch" / "CRC_clusters_neighborhoods_markers.csv"
     need_cols = [
         "patients", "groups", "spots", "Region", "ClusterName", "X:X", "Y:Y", "size:size",
         "Granzyme B - cytotoxicity:Cyc_13_ch_2",
@@ -210,53 +267,79 @@ def main():
     # Standardize outcomes to SD = 1 across tumor receivers so effect sizes across markers & platforms are directly comparable in outcome SDs!
     outcomes = {k: (v - np.mean(v)) / (np.std(v, ddof=1) + 1e-8) for k, v in outcomes_raw.items()}
 
+    # Shared scale and donor folds for Fig. 6 sensitivity analyses.
+    bleed = np.column_stack([outcomes[f"NC_BLEED_{m}_prot"] for m in ("CD8","CD3","CD45")])
+    sensitivity = []
+    for inner, outer, score, within, adjust in [
+        (15, 75, "multimarker", False, False), (15, 75, "multimarker", True, False),
+        (15, 75, "multimarker", True, True), (35, 100, "multimarker", True, True),
+        (15, 75, "granzyme_B", False, False),
+    ]:
+        dc = decomp
+        if outer != 75 or score == "granzyme_B":
+            mark = eff_cd8 if score == "multimarker" else z_cd8(log_m("Granzyme B - cytotoxicity:Cyc_13_ch_2"))
+            dc = build_neighborhood_decomposition(xy_um, spots, ctypes, mark, rec_mask,
+                                                  "CD8_T_cell", type_order, inner, outer)
+            dc = replace(dc, sample_id=patients[rec_idx])
+        for name in ("HLA-DR_prot", "PD-L1_prot", "IDO-1_prot"):
+            fit = fit_joint_abundance_and_state(
+                dc, outcomes[name], np.column_stack([X_blind, bleed]) if adjust else X_blind,
+                displaced_reference="stroma_muscle", min_ring_total=4, min_ring_senders=2,
+                n_splits=5, within_group=spots[rec_idx] if within else None)
+            if not fit.evaluable:
+                raise RuntimeError(f"CRC {name}: {fit.abstained_reason}")
+            width = stats.t.ppf(.975, fit.n_clusters - 1) * fit.se_state_1sd
+            sensitivity.append(dict(inner_um=inner, outer_um=outer, sender_score=score,
+                                    within_core=within, bleed_adjusted=adjust, outcome=name,
+                                    n=fit.n_eligible, patients=fit.n_clusters, beta=fit.beta_state_1sd,
+                                    se=fit.se_state_1sd, low=fit.beta_state_1sd-width,
+                                    high=fit.beta_state_1sd+width, p=fit.pval_state))
+    pd.DataFrame(sensitivity).to_csv(OUT_DIR / "crc_joint_within_core_sensitivity.csv", index=False)
+
     # =========================================================================
     # 1. POOLED 35-PATIENT DONOR-CLUSTERED JOINT DECOMPOSITION ACROSS REFERENCES
     # =========================================================================
     joint_csv = OUT_DIR / "crc_codex_35patient_joint_decomposition.csv"
-    if not joint_csv.exists():
-        joint_rows = []
-        for state_kind, dc in [("continuous_effector_state", decomp), ("schurch_author_gated_state", decomp_author_gated)]:
-            refs = ["stroma_muscle", "myeloid_macrophage", "endothelial", "tumor_epithelial"] if state_kind == "continuous_effector_state" else ["stroma_muscle"]
-            for disp_ref in refs:
-                for oname, yv in outcomes.items():
-                    for inc_contact, c_tag in [(True, "collider_free_contact_controlled"), (False, "no_contact_conditioning_bound")]:
-                        if inc_contact is False and (state_kind != "continuous_effector_state" or disp_ref != "stroma_muscle"):
-                            continue
-                        jr = fit_joint_abundance_and_state(
-                            dc, yv, X_blind, displaced_reference=disp_ref,
-                            min_ring_total=4, min_ring_senders=2,
-                            include_contact_controls=inc_contact,
-                            nuisance_method="cv_ridge", n_splits=5, seed=0,
-                        )
-                        t_crit = float(stats.t.ppf(0.975, df=max(jr.n_clusters - 1, 1))) if jr.evaluable else np.nan
-                        joint_rows.append({
-                            "state_definition": state_kind,
-                            "contact_spec": c_tag,
-                            "displaced_reference": disp_ref,
-                            "outcome": oname,
-                            "n_eligible_cells": jr.n_eligible,
-                            "n_patient_clusters": jr.n_clusters,
-                            "evaluable": jr.evaluable,
-                            "beta_state_1sd": round(jr.beta_state_1sd, 4) if jr.evaluable else np.nan,
-                            "se_state_1sd": round(jr.se_state_1sd, 4) if jr.evaluable else np.nan,
-                            "ci_state_low": round(jr.beta_state_1sd - t_crit * jr.se_state_1sd, 4) if jr.evaluable else np.nan,
-                            "ci_state_high": round(jr.beta_state_1sd + t_crit * jr.se_state_1sd, 4) if jr.evaluable else np.nan,
-                            "pval_state": jr.pval_state,
-                            "beta_abundance_1sd": round(jr.beta_abundance_1sd, 4) if jr.evaluable else np.nan,
-                            "se_abundance_1sd": round(jr.se_abundance_1sd, 4) if jr.evaluable else np.nan,
-                            "pval_abundance": jr.pval_abundance,
-                            "beta_interaction_1sd": round(jr.beta_interaction_1sd, 4) if jr.evaluable else np.nan,
-                            "pval_interaction": jr.pval_interaction,
-                            "diff_state_minus_abundance": round(jr.diff_state_minus_abundance, 4) if jr.evaluable else np.nan,
-                            "se_diff": round(jr.se_diff, 4) if jr.evaluable else np.nan,
-                            "pval_diff": jr.pval_diff,
-                        })
+    joint_rows = []
+    for state_kind, dc in [("continuous_effector_state", decomp), ("schurch_author_gated_state", decomp_author_gated)]:
+        refs = ["stroma_muscle", "myeloid_macrophage", "endothelial", "tumor_epithelial"] if state_kind == "continuous_effector_state" else ["stroma_muscle"]
+        for disp_ref in refs:
+            for oname, yv in outcomes.items():
+                for inc_contact, c_tag in [(True, "collider_free_contact_controlled"), (False, "no_contact_conditioning_bound")]:
+                    if inc_contact is False and (state_kind != "continuous_effector_state" or disp_ref != "stroma_muscle"):
+                        continue
+                    jr = fit_joint_abundance_and_state(
+                        dc, yv, X_blind, displaced_reference=disp_ref,
+                        min_ring_total=4, min_ring_senders=2,
+                        include_contact_controls=inc_contact,
+                        nuisance_method="cv_ridge", n_splits=5, seed=0,
+                    )
+                    t_crit = float(stats.t.ppf(0.975, df=max(jr.n_clusters - 1, 1))) if jr.evaluable else np.nan
+                    joint_rows.append({
+                        "state_definition": state_kind,
+                        "contact_spec": c_tag,
+                        "displaced_reference": disp_ref,
+                        "outcome": oname,
+                        "n_eligible_cells": jr.n_eligible,
+                        "n_patient_clusters": jr.n_clusters,
+                        "evaluable": jr.evaluable,
+                        "beta_state_1sd": round(jr.beta_state_1sd, 4) if jr.evaluable else np.nan,
+                        "se_state_1sd": round(jr.se_state_1sd, 4) if jr.evaluable else np.nan,
+                        "ci_state_low": round(jr.beta_state_1sd - t_crit * jr.se_state_1sd, 4) if jr.evaluable else np.nan,
+                        "ci_state_high": round(jr.beta_state_1sd + t_crit * jr.se_state_1sd, 4) if jr.evaluable else np.nan,
+                        "pval_state": jr.pval_state,
+                        "beta_abundance_1sd": round(jr.beta_abundance_1sd, 4) if jr.evaluable else np.nan,
+                        "se_abundance_1sd": round(jr.se_abundance_1sd, 4) if jr.evaluable else np.nan,
+                        "pval_abundance": jr.pval_abundance,
+                        "beta_interaction_1sd": round(jr.beta_interaction_1sd, 4) if jr.evaluable else np.nan,
+                        "pval_interaction": jr.pval_interaction,
+                        "diff_state_minus_abundance": round(jr.diff_state_minus_abundance, 4) if jr.evaluable else np.nan,
+                        "se_diff": round(jr.se_diff, 4) if jr.evaluable else np.nan,
+                        "pval_diff": jr.pval_diff,
+                    })
 
-        df_joint = pd.DataFrame(joint_rows)
-        df_joint.to_csv(joint_csv, index=False)
-    else:
-        df_joint = pd.read_csv(joint_csv)
+    df_joint = pd.DataFrame(joint_rows)
+    df_joint.to_csv(joint_csv, index=False)
     print(f"Loaded/saved {len(df_joint)} joint decomposition rows.")
 
     # =========================================================================
@@ -275,6 +358,13 @@ def main():
 
     pos_state = decomp.ring_sender_state[c_idx] - float(np.min(decomp.ring_sender_state[c_idx])) + 0.5
     conflated_exp = decomp.ring_composition[c_idx, s_col] * pos_state
+
+    folds = [(np.flatnonzero(pat_c!=p),np.flatnonzero(pat_c==p)) for p in np.unique(pat_c)]
+    prediction = []
+    for oname in ("HLA-DR_prot","PD-L1_prot","IDO-1_prot"):
+        metrics = heldout_delta_r2(outcomes[oname][c_idx],decomp.ring_sender_state[c_idx],H_closed,folds)
+        prediction.append(dict(outcome=oname,n=len(c_idx),heldout_patients=len(folds),**metrics))
+    pd.DataFrame(prediction).to_csv(OUT_DIR / "crc_leave_one_patient_out_prediction.csv",index=False)
 
     ab_rows = []
     for arm_name, exp_v, H_v in [
@@ -317,7 +407,9 @@ def main():
             forest_rows.append({
                 "patient_id": p_id, "immune_group": pat_group_map[p_id],
                 "n_eligible_cells": n_p_el, "n_tma_cores": n_p_cores,
-                "evaluable_patient": False,
+                "evaluable_patient": False, "grid_evaluable": False,
+                "strip_reason": f"insufficient_finite_receivers:n={n_p_el}",
+                "grid_reason": f"insufficient_finite_receivers:n={n_p_el}",
             })
             continue
 
@@ -350,18 +442,28 @@ def main():
             yv_p = outcomes[oname][p_idx]
             sh_st = fit_sender_state_shift(
                 decomp.ring_sender_state[p_idx], yv_p, H_p, xy_p_off, np.repeat(p_id, n_p_el),
-                max_exposure_radius_um=75.0, nuisance_method="ridge",
+                max_exposure_radius_um=75.0, nuisance_method="ridge_fixed10",
+                partition_mode="strip_1d", se_mode="single_grid_blocks",
                 extra_buffer_um=20.0, block_size_um=180.0, n_splits=3,
             )
             sh_ab = fit_sender_state_shift(
                 decomp.ring_composition[p_idx, s_col], yv_p, H_p_ab, xy_p_off, np.repeat(p_id, n_p_el),
-                max_exposure_radius_um=75.0, nuisance_method="ridge",
+                max_exposure_radius_um=75.0, nuisance_method="ridge_fixed10",
+                partition_mode="strip_1d", se_mode="single_grid_blocks",
                 extra_buffer_um=20.0, block_size_um=180.0, n_splits=3,
             )
-            row_p[f"{oname}_state_beta"] = round(sh_st.effect, 4) if sh_st.evaluable else np.nan
-            row_p[f"{oname}_state_se"] = round(sh_st.se, 4) if sh_st.evaluable else np.nan
-            row_p[f"{oname}_abundance_beta"] = round(sh_ab.effect, 4) if sh_ab.evaluable else np.nan
-            row_p[f"{oname}_abundance_se"] = round(sh_ab.se, 4) if sh_ab.evaluable else np.nan
+            if oname == "IDO-1_prot":
+                grid_fit = fit_sender_state_shift(
+                    decomp.ring_sender_state[p_idx], yv_p, H_p, xy_p_off, np.repeat(p_id, n_p_el),
+                    75.0, nuisance_method="ridge_fixed10", extra_buffer_um=20.0, block_size_um=180.0,
+                    n_splits=3, partition_mode="interleaved_2d", se_mode="single_grid_blocks")
+                row_p.update(evaluable_patient=sh_st.evaluable, strip_reason=sh_st.abstained_reason,
+                             grid_evaluable=grid_fit.evaluable, grid_reason=grid_fit.abstained_reason,
+                             strip_df=sh_st.n_clusters-1 if sh_st.evaluable else np.nan)
+            row_p[f"{oname}_state_beta"] = sh_st.effect if sh_st.evaluable else np.nan
+            row_p[f"{oname}_state_se"] = sh_st.se if sh_st.evaluable else np.nan
+            row_p[f"{oname}_abundance_beta"] = sh_ab.effect if sh_ab.evaluable else np.nan
+            row_p[f"{oname}_abundance_se"] = sh_ab.se if sh_ab.evaluable else np.nan
         forest_rows.append(row_p)
 
     df_forest = pd.DataFrame(forest_rows)
@@ -376,6 +478,40 @@ def main():
         meta_summary[f"{oname}_state"]["frac_patients_positive"] = round(float(np.mean(b_arr > 0)), 4) if len(b_arr) else np.nan
         meta_summary[f"{oname}_state"]["sign_test_binom_pval"] = float(stats.binomtest(int(np.sum(b_arr > 0)), len(b_arr), 0.5).pvalue) if len(b_arr) else np.nan
 
+        for kind in ("state", "abundance"):
+            key = f"{oname}_{kind}"
+            meta_summary[key + "_hksj_sensitivity"] = hksj_random_effects(
+                ev_f[key + "_beta"].to_numpy(), ev_f[key + "_se"].to_numpy())
+    ido = "IDO-1_prot_state"
+    scales = np.array([np.std(decomp.ring_sender_state[common_el & (pat_rec == p)], ddof=1)
+                       for p in ev_f.patient_id])
+    common_scale = np.std(decomp.ring_sender_state[common_el], ddof=1) / scales
+    donor_rows = []
+    pooled_sd = np.std(decomp.ring_sender_state[common_el],ddof=1)
+    for _, pt in df_forest.iterrows():
+        p = pt.patient_id
+        all_cells = patients == p
+        eligible = common_el & (pat_rec == p)
+        sd = np.std(decomp.ring_sender_state[eligible],ddof=1)
+        b, se = pt[ido+"_beta"], pt[ido+"_se"]
+        donor_rows.append(dict(patient_id=p, immune_group=pt.immune_group,
+            n_tma_cores_total=len(np.unique(spots[all_cells])), n_qc_cells_total=all_cells.sum(),
+            n_pure_tumor_cells=np.sum(all_cells & (ctypes=="tumor_epithelial")),
+            n_cd8_t_cells=np.sum(all_cells & is_cd8), n_ring_eligible_receivers=eligible.sum(),
+            individual_fit_evaluable=pt.evaluable_patient,
+            exclusion_or_status_reason="evaluable_individual_donor_fit" if pt.evaluable_patient else pt.strip_reason,
+            donor_state_exposure_sd=sd, pooled_state_exposure_sd=pooled_sd,
+            donor_ido1_outcome_sd=np.std(outcomes["IDO-1_prot"][eligible],ddof=1),
+            ido1_within_donor_exp_sd_beta=b,ido1_within_donor_exp_sd_se=se,
+            ido1_common_pooled_exp_sd_beta=b*pooled_sd/sd,ido1_common_pooled_exp_sd_se=se*pooled_sd/sd))
+    pd.DataFrame(donor_rows).to_csv(OUT_DIR / "crc_35donor_evaluability_and_scale_audit.csv",index=False)
+    meta_summary["IDO-1_prot_state_common_pooled_sd_hksj"] = hksj_random_effects(
+        ev_f[ido+"_beta"].to_numpy()*common_scale, ev_f[ido+"_se"].to_numpy()*common_scale)
+    failures = df_forest[~df_forest.evaluable_patient]
+    meta_summary["non_evaluable_12_donors_summary"] = dict(
+        n_non_evaluable_donors=len(failures), by_immune_group=failures.immune_group.value_counts().to_dict(),
+        reasons=failures.strip_reason.str.split(":").str[0].value_counts().to_dict(),
+        total_ring_eligible_receivers_non_evaluable=int(failures.n_eligible_cells.sum()))
     # =========================================================================
     # 4. 140-CORE REGION-PRIORITIZATION REVERSAL ACROSS PATIENTS
     # =========================================================================
@@ -431,7 +567,6 @@ def main():
         "frac_higher_state_higher_ifng_triad": round(n_win_triad / max(n_m, 1), 4),
         "spearman_state_ifng_triad": round(float(stats.spearmanr(ca_st, ca_tr).statistic), 4),
         "spearman_abundance_ifng_triad": round(float(stats.spearmanr(ca_ab, ca_tr).statistic), 4),
-        "elapsed_sec": round(time.time() - t0, 1),
     }
 
     with open(OUT_DIR / "crc_codex_meta_and_prioritization.json", "w") as f:

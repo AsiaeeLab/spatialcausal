@@ -31,13 +31,14 @@
    - GSE319277 Perturb-DBiT (exact pre- vs post-eligibility accounting including literal Control_sg* fix).
 """
 from __future__ import annotations
-import os, sys, json, glob, tarfile, gzip, io, time
+import os, sys, json, glob, tarfile, gzip, io, time, re
 from pathlib import Path
+import analysis_paths as paths
 
-os.environ.setdefault("OMP_NUM_THREADS", "10")
-os.environ.setdefault("MKL_NUM_THREADS", "10")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "10")
-os.environ.setdefault("TMPDIR", str(Path(os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))))
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ.setdefault("TMPDIR", os.environ.get("SPATIALCAUSAL_CACHE", "/tmp"))
 
 HERE = Path(__file__).resolve().parent
 PAPER_DIR = HERE.parent
@@ -59,7 +60,7 @@ from spatialcausal import (
     fit_sender_state_shift,
 )
 
-OUT_DIR = PAPER_DIR / "analyses" / "p4_perturbation_platforms"
+OUT_DIR = paths.ANALYSES / "p4_perturbation_platforms"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -86,7 +87,7 @@ def poly_area_and_boundary(geom: dict, max_pts: int = 120) -> tuple[float, np.nd
 
 def run_arm_a_perturbmap_sbiad267():
     t0 = time.time()
-    sb_dir = PAPER_DIR / "data" / "sbiad267_perturbmap"
+    sb_dir = paths.DATA / "sbiad267_perturbmap"
     xl4 = pd.ExcelFile(sb_dir / "mmc4.xlsx")
     d_lym = pd.read_excel(xl4, sheet_name="Lymphoid quantification windows", skiprows=2)
     d_myl = pd.read_excel(xl4, sheet_name="Myeloid quantification windows", skiprows=2)
@@ -362,6 +363,7 @@ def run_arm_a_perturbmap_sbiad267():
                 })
 
     df_inter = pd.DataFrame(inter_rows)
+    df_inter["bh_q_16"] = stats.false_discovery_control(df_inter.ri_pval_clone_perm)
     df_inter.to_csv(OUT_DIR / "perturbmap_inter_lesion_paracrine_spillover.csv", index=False)
     print(f"\n=== ARM A1: PERTURB-MAP 8-MOUSE CLONAL & EXTERIOR HOST RING (top hits, {time.time()-t0:.1f}s) ===")
     print(df_a1[df_a1["knockout_gene"].isin(["Tgfbr2", "Socs1", "Ptpn2", "B2m", "Irf1", "Stat1"]) & df_a1["outcome"].isin(["ext_ring_TotalT_density", "ext_ring_CD8_density", "intratumoral_TotalT_density", "intratumoral_CD8_density", "ext_ring_CD11b_density"])].to_string(index=False))
@@ -369,12 +371,12 @@ def run_arm_a_perturbmap_sbiad267():
     print(df_inter.to_string(index=False))
 
 
-def run_arm_b_perturbmap_visium_gse193460():
+def run_arm_b_perturbmap_visium_gse193460(scopes_only=False):
     """Paired Spatial Transcriptomics Visium calibration on GSE193460 (4 sections KP_1..KP_4):
     Unperturbed perilesional lung spots (unlabeled/periphery) bordering Tgfbr2 KO vs KP control lesions
     on TGF-beta fibro-mucinous stromal remodeling (Tnc, Timp1, Fn1, Col1a1, Col6a1, Arg1, Mmp2).
     """
-    ext_dir = PAPER_DIR / "data" / "perturbmap_GSE193460" / "extracted"
+    ext_dir = paths.DATA / "perturbmap_GSE193460" / "extracted"
     prefixes = sorted(p.name.replace("_filtered_feature_bc_matrix.h5", "") for p in ext_dir.glob("*_filtered_feature_bc_matrix.h5"))
 
     tgfb_genes = ["Tnc", "Timp1", "Fn1", "Col1a1", "Col6a1", "Col3a1", "Arg1", "Mmp2", "Tgfbi", "Thbs1"]
@@ -472,6 +474,26 @@ def run_arm_b_perturbmap_visium_gse193460():
     X_vis_cov = np.column_stack([np.log1p(vis_rec["lib"].to_numpy())])
     blk_vis = np.array([f"{s}_{int(r//12)}_{int(c//12)}" for s, r, c in zip(vis_rec["section"], vis_rec["row"], vis_rec["col"])], dtype=str)
 
+    mouse = vis_rec.section.map({"KP_1":"mouse_4", "KP_2":"mouse_4", "KP_3":"mouse_5", "KP_4":"mouse_7"})
+    scopes = []
+    for label, keep in [("all_three_mice", np.ones(len(mouse), dtype=bool)),
+                        ("two_focal_mice", mouse.isin(mouse[vis_rec.nt_tgfbr2 > 0]).to_numpy())]:
+        sections = vis_rec.section[keep].unique()
+        unit_mask = np.isin(comp_units_sec, sections)
+        result = fit_degree_standardized_spillover(
+            yv_tgfb[keep], vis_rec.nt_tgfbr2.to_numpy()[keep], vis_rec.nc_kpctrl.to_numpy()[keep],
+            np.zeros(keep.sum(), dtype=int), X_vis_cov[keep], blk_vis[keep], mouse.to_numpy()[keep],
+            guide_name="Tgfbr2", control_name="KP", outcome_name="TGFb", assignment_unit_kind="island",
+            exclude_mixed_other_guides=False, min_units_per_arm=2, min_receivers_per_arm=20)
+        units = np.array(comp_units_treat)[unit_mask]
+        scopes.append(dict(scope=label, n_mice=mouse[keep].nunique(), n_sections=len(sections),
+                           treated_islands=int(units.sum()), control_islands=int((1-units).sum()),
+                           treated_spots=result.n_receivers_treated, control_spots=result.n_receivers_control,
+                           beta=result.theta_standardized, se=result.se_cluster))
+    pd.DataFrame(scopes).to_csv(OUT_DIR / "perturbmap_visium_focal_mouse_contrasts.csv", index=False)
+    if scopes_only:
+        return
+
     sp_vis = fit_degree_standardized_spillover(
         yv_tgfb,
         vis_rec["nt_tgfbr2"].to_numpy(dtype=int),
@@ -540,13 +562,49 @@ def run_arm_b_perturbmap_visium_gse193460():
     print(vis_summary.to_string(index=False))
 
 
+def count_dbit_pixels(stream):
+    """Count unique guide-positive pixels and distinguish pure from single-guide controls."""
+    first = stream.readline().rstrip("\r\n").split("\t")
+    stream.seek(0)
+    if {"BA", "BB", "grna", "count"}.issubset(first):
+        long = pd.read_csv(stream, sep="\t")[["BA", "BB", "grna", "count"]]
+        ids = ["BA", "BB"]
+    elif len(first) == 1 and '"barcode","grna","count"' in first[0]:
+        long = pd.read_csv(stream, usecols=["barcode","grna","count"])
+        ids = ["barcode"]
+    elif len(first) in (3, 4) and first[0].startswith("bc"):
+        long = pd.read_csv(stream, sep="\t", header=None, usecols=[0,1,2],
+                           names=["spot","grna","count"])
+        ids = ["spot"]
+    else:
+        wide = pd.read_csv(stream, sep="\t", index_col=0)
+        metadata = {"x","y","barcode","spot","umi","total"}
+        wide = wide[[c for c in wide if c.lower() not in metadata]]
+        values = wide.apply(pd.to_numeric, errors="raise").to_numpy()
+        rows, cols = np.nonzero(values > 0)
+        long = pd.DataFrame({"spot": wide.index.to_numpy()[rows], "grna": wide.columns[cols],
+                             "count": values[rows, cols]})
+        ids = ["spot"]
+    unique = long.loc[long["count"] > 0, ids + ["grna"]].drop_duplicates().copy()
+    unique["control"] = unique.grna.str.contains("control|ctrl|ntc|non[-_ ]?target|safe|scramble",
+                                                 case=False, regex=True, na=False)
+    controls = sorted(unique.loc[unique.control, "grna"].unique())
+    pixels = unique.groupby(ids).control.agg(["size","any","all"])
+    only = pixels["all"]
+    singles = only & pixels["size"].eq(1)
+    return dict(n_spots_with_sgRNA=len(pixels), n_control_guides_detected=len(controls),
+                control_guides_sample=";".join(controls[:6]), n_spots_any_control_umi=int(pixels["any"].sum()),
+                n_control_only_pixels=int(only.sum()), n_spots_clean_single_control=int(singles.sum()),
+                passes_control_only_floor=bool(only.sum() >= 10), passes_single_control_floor=bool(singles.sum() >= 10))
+
+
 def run_arm_c_and_d_bystander_null_and_platform_census():
     """PerturbMulti 298,441-bystander hepatocyte experimental null + Extended Data GSE274447 & GSE319277 census."""
     # Copy/summarize pilot bystander null & run exact Control_sg* fixed parser on Perturb-DBiT GSE319277!
     census_rows = []
 
     # 1. PerturbMulti (Saunders et al., Cell 2025)
-    pm_manifest = json.load(open(PAPER_DIR / "analyses" / "p2_perturbmulti" / "perturbmulti_provenance_manifest.json"))
+    pm_manifest = json.load(open(paths.ANALYSES / "p2_perturbmulti" / "perturbmulti_provenance_manifest.json"))
     census_rows.append({
         "platform_dataset": "PerturbMulti_MERFISH_CRISPR_Cell2025",
         "accession": "HF:xingjiepan/PerturbMulti",
@@ -557,7 +615,7 @@ def run_arm_c_and_d_bystander_null_and_platform_census():
         "n_control_units_pre_filter": pm_manifest["n_control_guides_total"],
         "n_evaluable_post_gates": 8,
         "role_in_paper": "Primary single-cell cis specificity (50 NTC + 53 Blank) & hepatocyte bystander null benchmark",
-        "attrition_note": f"{pm_manifest['n_concordant_singlets']} concordant singlets; 8/202 targets pass strict within-specimen MERFISH surrogate gate; 0/50 NTC & 0/53 Blank false passes.",
+        "attrition_note": f"{pm_manifest['n_concordant_singlets']} concordant singlets; 8/157 eligible targets pass (202 screened); 0/15 eligible NTCs pass (50 screened); 0/53 blanks count-eligible.",
     })
 
     # 2. Perturb-map MICSSS + Visium (Dhainaut et al., Cell 2022)
@@ -587,7 +645,7 @@ def run_arm_c_and_d_bystander_null_and_platform_census():
     })
 
     # 3. GSE274447 Brain Stereo-seq AAV Perturb-seq (programmatic GEF audit of sgrna_* features)
-    gef_dir = PAPER_DIR / "data" / "perturb_brain_gse274447" / "spatial"
+    gef_dir = paths.DATA / "perturb_brain_gse274447" / "spatial"
     gef_files = sorted(gef_dir.glob("*.adjusted.cellbin.gef"))
     brain_total_cells = 0
     brain_singlet_cells = 0
@@ -626,42 +684,13 @@ def run_arm_c_and_d_bystander_null_and_platform_census():
     })
 
     # 4. Perturb-DBiT GSE319277 — FIXED PARSER handling both headerless sparse triplet (spot, sgRNA, count) and wide matrices, auditing literal `Control_sg*`!
-    tar_p = PAPER_DIR / "data" / "perturb_dbit_GSE319277_RAW.tar"
+    tar_p = paths.DATA / "perturb_dbit_GSE319277_RAW.tar"
     dbit_rows = []
     with tarfile.open(tar_p, "r") as tf:
         sg_members = [m for m in tf.getmembers() if "sgCounts" in m.name and m.name.endswith(".txt.gz")]
         for m in sg_members:
-            raw_txt = gzip.decompress(tf.extractfile(m).read()).decode("utf-8", errors="ignore")
-            first_line = raw_txt.splitlines()[0].split("\t") if raw_txt else []
-            is_ctrl_name = lambda s: any(tok in str(s).lower() for tok in ("control", "ctrl", "ntc", "nontarget", "safe", "scramble"))
-            if len(first_line) in (3, 4) and first_line[0].startswith("bc"):
-                df_tri = pd.read_csv(io.StringIO(raw_txt), sep="\t", header=None).iloc[:, :3]
-                df_tri.columns = ["spot", "sgrna", "umi"]
-                df_tri["umi"] = pd.to_numeric(df_tri["umi"], errors="coerce").fillna(0.0)
-                df_tri = df_tri[df_tri["umi"] > 0]
-                u_sgrna = sorted(df_tri["sgrna"].astype(str).unique())
-                ctrl_guides = [g for g in u_sgrna if is_ctrl_name(g)]
-                df_tri["is_ctrl"] = df_tri["sgrna"].astype(str).isin(ctrl_guides)
-                spot_grp = df_tri.groupby("spot").agg(n_guides=("sgrna", "nunique"), any_ctrl=("is_ctrl", "any"), all_ctrl=("is_ctrl", "all"))
-                n_spots = int(len(spot_grp))
-                n_ctrl_pos = int(spot_grp["any_ctrl"].sum())
-                n_single_ctrl = int((spot_grp["all_ctrl"] & (spot_grp["n_guides"] == 1)).sum())
-            else:
-                df_sg = pd.read_csv(io.StringIO(raw_txt), sep="\t")
-                cols = [str(c) for c in df_sg.columns]
-                ctrl_guides = [c for c in cols if is_ctrl_name(c)]
-                gene_cols = [c for c in cols[1:] if c not in ctrl_guides and c.lower() not in ("x", "y", "barcode", "spot", "umi", "total")]
-                n_spots = len(df_sg)
-                n_ctrl_pos = int(np.sum(df_sg[ctrl_guides].to_numpy(dtype=float).sum(axis=1) > 0)) if ctrl_guides else 0
-                n_single_ctrl = int(np.sum((df_sg[ctrl_guides].to_numpy(dtype=float).sum(axis=1) > 0) & (df_sg[gene_cols].to_numpy(dtype=float).sum(axis=1) == 0))) if (ctrl_guides and gene_cols) else 0
-            dbit_rows.append({
-                "sg_file": m.name,
-                "n_spots_with_sgRNA": n_spots,
-                "n_control_guides_detected": len(ctrl_guides),
-                "control_guides_sample": ";".join(ctrl_guides[:6]),
-                "n_spots_any_control_umi": n_ctrl_pos,
-                "n_spots_clean_single_control": n_single_ctrl,
-            })
+            with gzip.open(tf.extractfile(m), "rt", encoding="utf-8") as stream:
+                dbit_rows.append({"sg_file": m.name, **count_dbit_pixels(stream)})
 
     df_dbit = pd.DataFrame(dbit_rows)
     df_dbit.to_csv(OUT_DIR / "extended_data_perturb_dbit_control_audit.csv", index=False)
@@ -674,9 +703,12 @@ def run_arm_c_and_d_bystander_null_and_platform_census():
         "n_total_units": int(df_dbit["n_spots_with_sgRNA"].sum()),
         "public_guide_labels_present": True,
         "n_control_units_pre_filter": int(df_dbit["n_spots_any_control_umi"].sum()),
-        "n_evaluable_post_gates": 0,
-        "role_in_paper": "Extended Data sparsity & post-eligibility control attrition audit (fixed Control_sg* parser)",
-        "attrition_note": f"Control_sg* guides detected ({int(df_dbit['n_control_guides_detected'].sum())} guides across sections, {int(df_dbit['n_spots_any_control_umi'].sum())} control-positive spots, {int(df_dbit['n_spots_clean_single_control'].sum())} clean single-control pixels total -> <10 per section, abstained at power gate).",
+        "n_evaluable_post_gates": np.nan,
+        "n_files_passing_control_floor": int(df_dbit.passes_single_control_floor.sum()),
+        "role_in_paper": "Guide-positive pixel census across 14 text count files",
+        "attrition_note": (f"{df_dbit.n_control_only_pixels.sum()} control-only pixel records; "
+                           f"{df_dbit.n_spots_clean_single_control.sum()} single-control records. "
+                           "One library clears the 10-control floor. Downstream evaluation pending."),
     })
 
     df_census = pd.DataFrame(census_rows)

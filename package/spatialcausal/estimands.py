@@ -639,6 +639,7 @@ def fit_joint_abundance_and_state(
     partition_mode: str = "interleaved_2d",
     se_mode: str = "shifted_blocks",
     seed: int = 0,
+    within_group: np.ndarray | None = None,
 ) -> JointDecompositionResult:
     """Simultaneously estimate standardized Conditional Sender State, Reference-Specific Abundance,
     and their Interaction on IDENTICAL eligible receivers with joint spatially-clustered covariance.
@@ -677,6 +678,19 @@ def fit_joint_abundance_and_state(
     y = np.asarray(outcome[elig], dtype=np.float64)
     xy = decomp.xy_um[elig]
     sid = decomp.sample_id[elig]
+
+    if within_group is not None:
+        # Remove core means after forming the interaction on the pooled SD scale.
+        # Each core belongs to one held-out patient, so folds never share a core.
+        groups = np.asarray(within_group)[elig]
+        _, inv, counts = np.unique(groups, return_inverse=True, return_counts=True)
+        if len(np.unique(np.column_stack([groups, sid]).astype(str), axis=0)) != len(counts):
+            raise ValueError("Each centering group must belong to a single specimen")
+        design = np.column_stack([D, H, y])
+        sums = np.zeros((len(counts), design.shape[1]))
+        np.add.at(sums, inv, design)
+        centered = design - (sums / counts[:, None])[inv]
+        D, H, y = centered[:, :3], centered[:, 3:-1], centered[:, -1]
 
     if nuisance_method in ("matched_ols", "matched_ridge"):
         base_m = "ols" if nuisance_method == "matched_ols" else "cv_ridge"

@@ -19,6 +19,9 @@ STEPS = [
     ("p6", "run_p6_ccc_baselines_comparison.py"),
     ("p7", "run_p7_ccrcc_690k_replication.py"),
     ("p8", "run_p8_audit_diagnostics.py"),
+    ("nulls", "run_null_diagnostics.py"),
+    ("p9", "run_p9_audit_cv_ridge_and_perturbmap.py"),
+    ("guide-audit", "run_p2_perturbmulti_repaired.py"),
 ]
 
 
@@ -43,6 +46,8 @@ def main() -> int:
         if key not in args.steps:
             continue
         cmd = [sys.executable, str(scripts_dir / script_name)]
+        if key == "guide-audit":
+            cmd.append("--audit-only")
         print(f"\n>>> Running {script_name}")
         subprocess.run(cmd, env=env, check=True)
     return 0

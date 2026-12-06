@@ -1,0 +1,4 @@
+outcome,n,heldout_patients,oof_r2_comp_ridge,oof_r2_comp_plus_state_ridge,delta_oof_r2_state_ridge,oof_r2_comp_hgbt,oof_r2_comp_plus_state_hgbt,delta_oof_r2_state_hgbt
+HLA-DR_prot,22824,35,0.01016,0.00476,-0.0054,0.02383,0.01696,-0.00687
+PD-L1_prot,22824,35,0.05576,0.11032,0.05455,0.01664,0.10861,0.09197
+IDO-1_prot,22824,35,0.21727,0.2735,0.05623,0.20855,0.26679,0.05824
